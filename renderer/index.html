@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'self' about:; worker-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Canteen Stock</title>
+  <link rel="stylesheet" href="vendor/bootstrap/bootstrap.min.css">
+  <link rel="stylesheet" href="vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <!-- ============ Authentication (setup wizard / login) ============ -->
+  <div id="auth-screen" class="auth-screen d-none">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="logo-mark"><i class="bi bi-box-seam"></i></div>
+        <div>
+          <div class="auth-title">Canteen Stock</div>
+          <div class="auth-sub" id="auth-canteen">Offline inventory management</div>
+        </div>
+      </div>
+      <div id="auth-body"></div>
+    </div>
+    <div class="auth-foot">Works fully offline · Your data stays on this computer</div>
+  </div>
+
+  <!-- ============ Application shell ============ -->
+  <div id="app-shell" class="app-shell d-none">
+    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+      <div class="sidebar-brand">
+        <div class="logo-mark sm"><i class="bi bi-box-seam"></i></div>
+        <div class="brand-text">
+          <div class="brand-name">Canteen Stock</div>
+          <div class="brand-sub" id="brand-canteen"></div>
+        </div>
+      </div>
+      <nav id="nav" class="nav-list"></nav>
+      <div class="sidebar-foot" id="sidebar-foot"></div>
+    </aside>
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="page-heading">
+            <h1 id="page-title">Dashboard</h1>
+            <div class="today" id="today-label"></div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div class="period-picker" title="Month and year used by the dashboard, inventory, monthly monitoring and reports">
+            <i class="bi bi-calendar3"></i>
+            <select id="g-month" class="form-select form-select-sm" aria-label="Month"></select>
+            <select id="g-year" class="form-select form-select-sm" aria-label="Year"></select>
+          </div>
+          <div class="global-search">
+            <i class="bi bi-search"></i>
+            <input id="g-search" type="search" class="form-control form-control-sm" placeholder="Search items… (Ctrl+K)" aria-label="Search items">
+          </div>
+          <div class="dropdown">
+            <button class="btn btn-icon position-relative" id="notif-btn" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-label="Notifications" aria-expanded="false">
+              <i class="bi bi-bell"></i><span class="notif-dot d-none" id="notif-count">0</span>
+            </button>
+            <div class="dropdown-menu dropdown-menu-end notif-menu" id="notif-menu"></div>
+          </div>
+          <div class="dropdown">
+            <button class="btn user-btn" data-bs-toggle="dropdown" aria-expanded="false">
+              <span class="avatar" id="user-avatar">?</span>
+              <span class="user-meta"><span id="user-name"></span><small id="user-role"></small></span>
+              <i class="bi bi-chevron-down small"></i>
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end">
+              <li><button class="dropdown-item" id="menu-password"><i class="bi bi-key me-2"></i>Change password</button></li>
+              <li><button class="dropdown-item" id="menu-lock"><i class="bi bi-lock me-2"></i>Lock</button></li>
+              <li><hr class="dropdown-divider"></li>
+              <li><button class="dropdown-item text-danger" id="menu-logout"><i class="bi bi-box-arrow-right me-2"></i>Sign out</button></li>
+            </ul>
+          </div>
+        </div>
+      </header>
+      <main id="page" class="page" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <div id="modal-root"></div>
+  <div class="toast-container position-fixed bottom-0 end-0 p-3" id="toast-root"></div>
+  <div id="boot-loader" class="boot-loader"><div class="spinner-border text-success"></div></div>
+
+  <script src="vendor/bootstrap/bootstrap.bundle.min.js"></script>
+  <script src="vendor/chartjs/chart.umd.min.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/ui-kit.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/pages/shared.js"></script>
+  <script src="js/pages/dashboard.js"></script>
+  <script src="js/pages/inventory.js"></script>
+  <script src="js/pages/stockin.js"></script>
+  <script src="js/pages/stockout.js"></script>
+  <script src="js/pages/adjustments.js"></script>
+  <script src="js/pages/availability.js"></script>
+  <script src="js/pages/categories.js"></script>
+  <script src="js/pages/suppliers.js"></script>
+  <script src="js/pages/monthly.js"></script>
+  <script src="js/pages/transactions.js"></script>
+  <script src="js/pages/reports.js"></script>
+  <script src="js/pages/settings.js"></script>
+  <script src="js/boot.js"></script>
+</body>
+</html>

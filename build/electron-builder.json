@@ -1,0 +1,45 @@
+{
+  "appId": "com.rockgold.canteenstock",
+  "productName": "Canteen Stock",
+  "copyright": "Copyright © RockGold Trading",
+  "directories": {
+    "output": "dist",
+    "buildResources": "build"
+  },
+  "files": [
+    "main/**/*",
+    "renderer/**/*",
+    "package.json",
+    "!**/*.map",
+    "!node_modules/better-sqlite3/{src,deps,docs,benchmark,test}/**",
+    "!node_modules/better-sqlite3/prebuilds/{darwin,linux,linuxmusl}-*.node",
+    "!node_modules/better-sqlite3/prebuilds/win32-arm64.node",
+    "!node_modules/xlsx-js-style/dist/*.mjs"
+  ],
+  "asar": true,
+  "asarUnpack": [
+    "node_modules/better-sqlite3/**/*.node"
+  ],
+  "npmRebuild": false,
+  "nodeGypRebuild": false,
+  "win": {
+    "target": ["nsis", "portable"],
+    "icon": "build/icon.ico",
+    "artifactName": "CanteenStock-${version}-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": "always",
+    "createStartMenuShortcut": true,
+    "shortcutName": "Canteen Stock",
+    "deleteAppDataOnUninstall": false,
+    "artifactName": "CanteenStock-Setup-${version}.${ext}",
+    "installerIcon": "build/icon.ico",
+    "uninstallerIcon": "build/icon.ico"
+  },
+  "portable": {
+    "artifactName": "CanteenStock-Portable-${version}.${ext}"
+  }
+}
