@@ -1,4 +1,6 @@
-# Canteen Stock Desktop (Offline)
+# RockGold Inventory (Offline)
+
+*Formerly "Canteen Stock". Renamed in version 1.2.0; see [Updating](#9-updating-to-a-new-version-without-losing-data).*
 
 An offline Windows desktop application for **canteen and warehouse** inventory management.
 It works without internet, Google accounts or cloud services. All data is stored on
@@ -32,13 +34,13 @@ You get two files from `dist/`:
 
 | File | Use |
 |---|---|
-| `CanteenStock-Setup-1.0.0.exe` | **Installer (recommended).** Adds Start Menu and Desktop shortcuts. Installs for the current Windows user, so admin rights aren't needed. |
-| `CanteenStock-Portable-1.0.0.exe` | Runs without installing, for example from a USB drive. It uses the same data folder as the installed version. |
+| `RockGoldInventory-Setup-x.y.z.exe` | **Installer (recommended).** Adds Start Menu and Desktop shortcuts. Installs for the current Windows user, so admin rights aren't needed. |
+| `RockGoldInventory-Portable-x.y.z.exe` | Runs without installing, for example from a USB drive. It uses the same data folder as the installed version. |
 
-1. Double-click `CanteenStock-Setup-1.0.0.exe`.
+1. Double-click `RockGoldInventory-Setup-x.y.z.exe`.
 2. If Windows SmartScreen shows **"Windows protected your PC"**, click **More info → Run anyway**.
    This message appears because the build is not code-signed. See [Troubleshooting](#10-troubleshooting).
-3. Choose the install folder, or keep the default, and finish. Open **Canteen Stock** from the Desktop or the Start Menu.
+3. Choose the install folder, or keep the default, and finish. Open **RockGold Inventory** from the Desktop or the Start Menu.
 
 ## 2. First-run setup
 
@@ -165,13 +167,13 @@ This creates a `.csbak` file containing the whole database plus a manifest (app 
 
 | What | Path |
 |---|---|
-| Database | `%APPDATA%\Canteen Stock\data\canteen.db` |
-| Automatic backups | `%APPDATA%\Canteen Stock\backups\` |
+| Database | `%APPDATA%\RockGold Inventory\data\canteen.db` |
+| Automatic backups | `%APPDATA%\RockGold Inventory\backups\` |
 
 ## 7. Moving to a new PC
 
 1. On the old PC: Settings → Backup & Restore → **Backup now…** → save the file to a USB drive.
-2. On the new PC: install Canteen Stock. Complete the setup wizard with a temporary admin account; the restore replaces it.
+2. On the new PC: install RockGold Inventory. Complete the setup wizard with a temporary admin account; the restore replaces it.
 3. Settings → Backup & Restore → **Restore from backup…** → choose the file on the USB drive → type `RESTORE`.
 4. The app restarts with all items, history, users and settings. Sign in with your usual account from the old PC.
 
@@ -179,7 +181,7 @@ This creates a `.csbak` file containing the whole database plus a manifest (app 
 
 1. In the Google Sheets web app, open **Reports**, select the last month you used it and click **Export Excel**.
 2. Copy the `.xlsx` file to this PC.
-3. In Canteen Stock, go to **Settings → Import from Excel → Choose Excel file…**
+3. In RockGold Inventory, go to **Settings → Import from Excel → Choose Excel file…**
 4. Review the preview:
    - **IMPORT:** the row will be added.
    - **SKIP:** the item already exists.
@@ -206,10 +208,19 @@ Rows without a section go to "Unassigned"; rows without a cost are valued at 0.
 ## 9. Updating to a new version without losing data
 
 1. Make a backup to a USB drive first (Settings → Backup & Restore → Backup now…).
-2. Close Canteen Stock and run the new `CanteenStock-Setup-x.y.z.exe`. It installs over the old version.
-3. Your data in `%APPDATA%\Canteen Stock` is **not touched** by installing, updating or uninstalling.
+2. Close the app and run the new `RockGoldInventory-Setup-x.y.z.exe`. It installs over the old version.
+3. Your data in `%APPDATA%\RockGold Inventory` is **not touched** by installing, updating or uninstalling.
    On first start the database is upgraded automatically through versioned migrations.
 4. If a backup was made by a newer version, an older version refuses to open it rather than damage it.
+
+**Upgrading from "Canteen Stock" (1.1.0 or older) to RockGold Inventory 1.2.0+**
+- The installer replaces Canteen Stock: one app, one shortcut, now called *RockGold Inventory*.
+- On first start your data is **copied** from `%APPDATA%\Canteen Stock` to `%APPDATA%\RockGold Inventory`
+  (database, backups and window size). Users, passwords and history are unchanged.
+- The old folder is left as it was, with a note `MOVED-TO-RockGold-Inventory.txt`. Delete it once you have
+  checked that everything is there.
+- Old `.csbak` backups still restore normally.
+- If the copy fails, the app shows a message and stops without creating anything, so the next start tries again.
 
 ## 10. Troubleshooting
 
@@ -221,7 +232,7 @@ Rows without a section go to "Unassigned"; rows without a cost are valued at 0.
 | "Month is closed" when saving | The entry date is in a closed month. Use a date in an open month, or ask an admin to reopen the latest closed month (a reason is required). |
 | "Not enough stock" on Stock Out | The quantity is more than the usable stock on that date. Expired batches and batches bought after that date don't count. Discard expired stock with an Expired adjustment. |
 | Numbers look wrong | Open **Settings → Diagnostics → Run check**. It compares the ledger with the batches for every item. |
-| The app does not start / shows "Database error" | Restart Windows, then try again. If the database is damaged, reinstall and restore the newest `.csbak` from `%APPDATA%\Canteen Stock\backups`. |
+| The app does not start / shows "Database error" | Restart Windows, then try again. If the database is damaged, reinstall and restore the newest `.csbak` from `%APPDATA%\RockGold Inventory\backups`. |
 | Opening the app twice | Only one copy runs. Opening it again brings the existing window to the front. |
 | Restore refused: "checksum mismatch" | The backup file is damaged (for example, the USB drive was removed while it was copying). Use another backup. |
 
@@ -259,7 +270,7 @@ npm install          # also copies Bootstrap / icons / Chart.js into frontend/ve
 npm start            # run the app
 npm test             # all automated tests (temporary databases; includes Electron PDF + UI runs)
 npm run test:ui      # only the end-to-end UI smoke test (screenshots in ./test-screenshots)
-npm run dist         # build dist/CanteenStock-Setup-x.y.z.exe and CanteenStock-Portable-x.y.z.exe
+npm run dist         # build dist/RockGoldInventory-Setup-x.y.z.exe and RockGoldInventory-Portable-x.y.z.exe
 npm run icon         # regenerate build/icon.ico and icon.png
 ```
 

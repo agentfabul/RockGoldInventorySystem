@@ -20,7 +20,7 @@ const KEEP_AUTO = 30;
 const REQUIRED_TABLES = ['items', 'batches', 'transactions', 'users', 'settings', 'schema_version', 'stock_in', 'stock_out'];
 
 function tmpFile(ext) {
-  return path.join(os.tmpdir(), `canteenstock-${process.pid}-${crypto.randomBytes(6).toString('hex')}${ext}`);
+  return path.join(os.tmpdir(), `rginventory-${process.pid}-${crypto.randomBytes(6).toString('hex')}${ext}`);
 }
 
 function stampForFile() {
@@ -66,19 +66,19 @@ function validateBackup(file) {
   let buf;
   try { buf = fs.readFileSync(file); } catch (e) { fail('BACKUP_INVALID', 'The backup file could not be read.'); }
   if (buf.length < MAGIC.length + 4 || !buf.subarray(0, MAGIC.length).equals(MAGIC)) {
-    fail('BACKUP_INVALID', 'This is not a Canteen Stock backup file (.csbak).');
+    fail('BACKUP_INVALID', 'This is not a RockGold Inventory (Canteen Stock) backup file (.csbak).');
   }
   const mlen = buf.readUInt32BE(MAGIC.length);
   const mstart = MAGIC.length + 4;
   if (mlen <= 0 || mlen > 1e6 || mstart + mlen > buf.length) fail('BACKUP_INVALID', 'The backup file is damaged (bad manifest).');
   let manifest;
   try { manifest = JSON.parse(buf.subarray(mstart, mstart + mlen).toString('utf8')); } catch (e) { fail('BACKUP_INVALID', 'The backup file is damaged (unreadable manifest).'); }
-  if (manifest.format !== 'canteen-stock-backup') fail('BACKUP_INVALID', 'This is not a Canteen Stock backup file.');
+  if (manifest.format !== 'canteen-stock-backup') fail('BACKUP_INVALID', 'This is not a RockGold Inventory (Canteen Stock) backup file.');
   const bytes = buf.subarray(mstart + mlen);
   const sum = crypto.createHash('sha256').update(bytes).digest('hex');
   if (bytes.length !== manifest.dbSize || sum !== manifest.sha256) fail('BACKUP_CORRUPT', 'The backup file is corrupted (checksum mismatch). It cannot be restored.');
   if (manifest.schemaVersion > connection.latestVersion()) {
-    fail('BACKUP_TOO_NEW', `This backup was made by a newer version of Canteen Stock (${manifest.appVersion}). Update the app first.`);
+    fail('BACKUP_TOO_NEW', `This backup was made by a newer version of RockGold Inventory (${manifest.appVersion}). Update the app first.`);
   }
   const tmp = tmpFile('.db');
   fs.writeFileSync(tmp, bytes);
@@ -114,7 +114,7 @@ async function restore(file, { dbPath, backupsDir, appVersion, user }) {
   const { manifest, tmpDb } = validateBackup(file);
   let safety;
   try {
-    safety = await createBackup(connection.get(), path.join(backupsDir, `CanteenStock-${stampForFile()}-pre-restore.csbak`),
+    safety = await createBackup(connection.get(), path.join(backupsDir, `RockGoldInventory-${stampForFile()}-pre-restore.csbak`),
       { appVersion, kind: 'pre-restore', user });
     connection.close();
     for (const ext of ['-wal', '-shm']) { try { fs.unlinkSync(dbPath + ext); } catch (e) { /* ignore */ } }
@@ -139,7 +139,7 @@ function listBackups(dir) {
 
 /** Automatic backup into the app backups folder; keeps the newest 30 automatic copies. */
 async function autoBackup(db, dir, { appVersion, kind = 'auto' }) {
-  const file = path.join(dir, `CanteenStock-${stampForFile()}-${kind}.csbak`);
+  const file = path.join(dir, `RockGoldInventory-${stampForFile()}-${kind}.csbak`);
   const res = await createBackup(db, file, { appVersion, kind });
   pruneAuto(dir);
   return res;

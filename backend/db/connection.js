@@ -61,7 +61,7 @@ function open(file) {
   const ver = currentVersion(conn);
   if (ver > latestVersion()) {
     conn.close();
-    const err = new Error(`This database was created by a newer version of Canteen Stock (schema v${ver}). Please update the application.`);
+    const err = new Error(`This database was created by a newer version of RockGold Inventory (schema v${ver}). Please update the application.`);
     err.code = 'SCHEMA_TOO_NEW';
     throw err;
   }

@@ -68,7 +68,7 @@ describe('Offline operation and security hardening', () => {
     let electronPath = null;
     try { electronPath = require('electron'); } catch (e) { /* not installed */ }
     if (typeof electronPath !== 'string' || !fs.existsSync(electronPath)) { t.skip('Electron binary not installed'); return; }
-    const shots = fs.mkdtempSync(path.join(require('os').tmpdir(), 'canteenstock-shots-'));
+    const shots = fs.mkdtempSync(path.join(require('os').tmpdir(), 'rginventory-shots-'));
     const env = Object.assign({}, process.env);
     delete env.ELECTRON_RUN_AS_NODE;
     const res = spawnSync(electronPath, [path.join(__dirname, '..', 'e2e', 'ui-smoke.js'), shots], { env, encoding: 'utf8', timeout: 280000 });

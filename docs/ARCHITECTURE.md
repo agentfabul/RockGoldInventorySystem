@@ -1,6 +1,6 @@
 # Architecture & bug map
 
-Canteen Stock is an offline Electron desktop app. The code is split into four parts:
+RockGold Inventory (formerly Canteen Stock) is an offline Electron desktop app. The code is split into four parts:
 
 ```
 frontend/   UI: what the user sees (HTML, CSS, browser JavaScript). No database access.
@@ -30,7 +30,7 @@ backend/api/actions.js               'stockOut.submit' → stockOut.submit
         │
 backend/services/stockOut.js         validation + FIFO (batch.js) + ledger entry (ledger.js)
         │
-backend/db/connection.js             canteen.db  (%APPDATA%\Canteen Stock\data\)
+backend/db/connection.js             canteen.db  (%APPDATA%\RockGold Inventory\data\)
 ```
 
 Every response has the shape `{ ok: true, data }` or `{ ok: false, error: { code, message } }`.

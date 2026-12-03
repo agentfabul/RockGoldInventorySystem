@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { app, BrowserWindow, ipcMain, dialog, session, Menu } = require('electron');
 const connection = require('../backend/db/connection');
+const { migrateLegacyData } = require('../backend/db/legacy-data');
 const router = require('../backend/api/router');
 const { registerDesktopActions } = require('../backend/api/desktop-actions');
 const backup = require('../backend/services/backup');
@@ -37,7 +38,7 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   app.whenReady().then(start).catch((e) => {
-    dialog.showErrorBox('Canteen Stock could not start', String(e && e.message || e));
+    dialog.showErrorBox('RockGold Inventory could not start', String(e && e.message || e));
     app.exit(1);
   });
 }
@@ -101,6 +102,20 @@ app.on('web-contents-created', (event, contents) => {
 async function start() {
   paths = resolvePaths();
   hardenSession();
+  // v1.2.0 rename: bring the data over from %APPDATA%\Canteen Stock on first start.
+  try {
+    const moved = await migrateLegacyData({ appDataDir: app.getPath('appData'), userDataDir: paths.userData });
+    if (moved.migrated) console.log(`[startup] data copied from ${moved.from} (${moved.backupsCopied} backup file(s))`);
+  } catch (e) {
+    dialog.showErrorBox('Your data could not be moved',
+      `RockGold Inventory (formerly Canteen Stock) could not copy your existing data.\n\n${e.message}\n\n`
+      + 'Nothing was changed in the old folder and no new data was created. Close any open copy of Canteen Stock '
+      + 'and start RockGold Inventory again.\n\n'
+      + 'If it keeps failing: rename that folder to "Canteen Stock (old)", start RockGold Inventory, complete the setup '
+      + 'and restore your latest .csbak backup (Settings → Backup & Restore).');
+    app.exit(1);
+    return;
+  }
   try {
     connection.open(paths.dbPath);
   } catch (e) {
@@ -128,7 +143,7 @@ function createWindow() {
   const st = loadWindowState();
   mainWindow = new BrowserWindow({
     x: st.x, y: st.y, width: st.width, height: st.height, minWidth: 1024, minHeight: 700,
-    show: false, backgroundColor: '#F7F8F7', title: 'Canteen Stock',
+    show: false, backgroundColor: '#F7F8F7', title: 'RockGold Inventory',
     icon: path.join(__dirname, '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

@@ -27,8 +27,8 @@
 
   /** Site look and wording. The canteen wording is the default; the warehouse overrides some terms. */
   const SITE_UI = {
-    CANTEEN: { product: 'Canteen Stock', icon: 'box-seam', nameKey: 'CANTEEN_NAME', label: 'Canteen' },
-    WAREHOUSE: { product: 'Warehouse Stock', icon: 'buildings', nameKey: 'WAREHOUSE_NAME', label: 'Warehouse' }
+    CANTEEN: { product: 'RockGold Inventory', icon: 'box-seam', nameKey: 'CANTEEN_NAME', label: 'Canteen' },
+    WAREHOUSE: { product: 'RockGold Inventory', icon: 'buildings', nameKey: 'WAREHOUSE_NAME', label: 'Warehouse' }
   };
   const WAREHOUSE_TERMS = {
     Category: 'Section', Categories: 'Sections', category: 'section', categories: 'sections',
@@ -37,7 +37,7 @@
     Consumption: 'Issued', consumption: 'issued stock', 'Last consumption': 'Last issued',
     'FIFO consumption cost': 'FIFO cost of issued stock'
   };
-  const SITE_KEY = 'canteenstock.adminSite';
+  const SITE_KEY = 'rginventory.adminSite';
 
   const App = {
     user: null,
@@ -115,7 +115,7 @@
       const render = () => {
         this.showAuth(`
           <div class="wizard-steps"><span class="on"></span><span class="${step === 2 ? 'on' : ''}"></span></div>
-          <h5 class="fw-bold mb-1">${step === 1 ? 'Welcome! Let\'s set up Canteen Stock' : 'Create the first administrator'}</h5>
+          <h5 class="fw-bold mb-1">${step === 1 ? 'Welcome! Let\'s set up RockGold Inventory' : 'Create the first administrator'}</h5>
           <p class="text-muted small mb-3">${step === 1 ? 'This runs once. Everything is stored on this computer and works without internet.'
             : 'The administrator can add staff accounts, close months, restore backups and change settings. There are no default passwords.'}</p>
           <form id="setup-form" novalidate>
@@ -151,7 +151,7 @@
             try {
               const res = await API.call('setup.complete', data);
               await this.enter(res.user);
-              UI.toast('Setup complete. Welcome to Canteen Stock!');
+              UI.toast('Setup complete. Welcome to RockGold Inventory!');
             } catch (ex) { err.textContent = ex.message; err.classList.remove('d-none'); }
           });
         });

@@ -1,6 +1,6 @@
 {
   "appId": "com.rockgold.canteenstock",
-  "productName": "Canteen Stock",
+  "productName": "RockGold Inventory",
   "copyright": "Copyright © RockGold Trading",
   "directories": {
     "output": "dist",
@@ -26,7 +26,7 @@
   "win": {
     "target": ["nsis", "portable"],
     "icon": "build/icon.ico",
-    "artifactName": "CanteenStock-${version}-${arch}.${ext}"
+    "artifactName": "RockGoldInventory-${version}-${arch}.${ext}"
   },
   "nsis": {
     "oneClick": false,
@@ -34,13 +34,13 @@
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": "always",
     "createStartMenuShortcut": true,
-    "shortcutName": "Canteen Stock",
+    "shortcutName": "RockGold Inventory",
     "deleteAppDataOnUninstall": false,
-    "artifactName": "CanteenStock-Setup-${version}.${ext}",
+    "artifactName": "RockGoldInventory-Setup-${version}.${ext}",
     "installerIcon": "build/icon.ico",
     "uninstallerIcon": "build/icon.ico"
   },
   "portable": {
-    "artifactName": "CanteenStock-Portable-${version}.${ext}"
+    "artifactName": "RockGoldInventory-Portable-${version}.${ext}"
   }
 }

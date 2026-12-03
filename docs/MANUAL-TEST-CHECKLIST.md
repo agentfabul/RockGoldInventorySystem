@@ -1,7 +1,7 @@
 # Manual UI Test Checklist
 
 Run this on a clean Windows 10/11 PC, with the network cable unplugged and Wi-Fi off.
-Tick each box. Use a fresh install, or delete `%APPDATA%\Canteen Stock` first.
+Tick each box. Use a fresh install, or delete `%APPDATA%\RockGold Inventory` first (and `%APPDATA%\Canteen Stock`, or its data is copied in on first start).
 
 ## A. Install and first run
 - [ ] The installer runs. SmartScreen "More info → Run anyway" works. Desktop and Start Menu shortcuts are created.

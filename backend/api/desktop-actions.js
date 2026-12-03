@@ -46,7 +46,7 @@ function registerDesktopActions(A, { paths, appVersion, getMainWindow, relaunchA
   }
 
   async function renderPdf(htmlText) {
-    const tmp = path.join(os.tmpdir(), `canteenstock-report-${process.pid}-${Date.now()}.html`);
+    const tmp = path.join(os.tmpdir(), `rginventory-report-${process.pid}-${Date.now()}.html`);
     fs.writeFileSync(tmp, htmlText, 'utf8');
     const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false } });
     try {
@@ -105,7 +105,7 @@ function registerDesktopActions(A, { paths, appVersion, getMainWindow, relaunchA
     access: A.USER, async: true,
     fn: async (ctx, p) => {
       const d = report.getData(ctx, p);
-      const tmp = path.join(os.tmpdir(), `canteenstock-print-${process.pid}-${Date.now()}.html`);
+      const tmp = path.join(os.tmpdir(), `rginventory-print-${process.pid}-${Date.now()}.html`);
       fs.writeFileSync(tmp, report.renderHtml(d), 'utf8');
       const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false } });
       try {
@@ -141,12 +141,12 @@ function registerDesktopActions(A, { paths, appVersion, getMainWindow, relaunchA
     fn: async (ctx, p) => {
       let file;
       if (p.toBackupsFolder) {
-        file = path.join(paths.backupsDir, `CanteenStock-${backup.stampForFile()}-manual.csbak`);
+        file = path.join(paths.backupsDir, `RockGoldInventory-${backup.stampForFile()}-manual.csbak`);
       } else {
         const res = await dialog.showSaveDialog(win(ctx), {
           title: 'Save backup (choose a folder or USB drive)',
-          defaultPath: path.join(lastDir(), `CanteenStock-Backup-${backup.stampForFile()}.csbak`),
-          filters: [{ name: 'Canteen Stock backup', extensions: ['csbak'] }]
+          defaultPath: path.join(lastDir(), `RockGoldInventory-Backup-${backup.stampForFile()}.csbak`),
+          filters: [{ name: 'RockGold Inventory backup', extensions: ['csbak'] }]
         });
         if (res.canceled || !res.filePath) return { canceled: true };
         file = res.filePath;
@@ -162,7 +162,7 @@ function registerDesktopActions(A, { paths, appVersion, getMainWindow, relaunchA
     fn: async (ctx) => {
       const res = await dialog.showOpenDialog(win(ctx), {
         title: 'Choose a backup to restore', defaultPath: paths.backupsDir, properties: ['openFile'],
-        filters: [{ name: 'Canteen Stock backup', extensions: ['csbak'] }]
+        filters: [{ name: 'RockGold Inventory backup', extensions: ['csbak'] }]
       });
       if (res.canceled || !res.filePaths.length) return { canceled: true };
       const manifest = backup.inspect(res.filePaths[0]);
@@ -206,7 +206,7 @@ function registerDesktopActions(A, { paths, appVersion, getMainWindow, relaunchA
     access: A.ADMIN, async: true,
     fn: async (ctx) => {
       const res = await dialog.showOpenDialog(win(ctx), {
-        title: 'Choose the Canteen Stock Excel export', defaultPath: lastDir(), properties: ['openFile'],
+        title: 'Choose the Excel file to import', defaultPath: lastDir(), properties: ['openFile'],
         filters: [{ name: 'Excel workbook', extensions: ['xlsx', 'xls'] }]
       });
       if (res.canceled || !res.filePaths.length) return { canceled: true };

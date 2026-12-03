@@ -163,7 +163,7 @@
       if (v !== 'RESTORE') { UI.toast('Restore cancelled: confirmation text did not match.', 'warning'); return; }
       try {
         const r = await API.call('backup.restore', { file, confirm: 'RESTORE' });
-        UI.modal({ title: 'Restore complete', static: true, footer: false, body: `<p>The backup was restored. Safety backup of the previous data:</p><p class="mono small">${h(r.safetyBackup)}</p><p class="mb-0"><span class="spinner-border spinner-border-sm me-2"></span>Restarting Canteen Stock…</p>` });
+        UI.modal({ title: 'Restore complete', static: true, footer: false, body: `<p>The backup was restored. Safety backup of the previous data:</p><p class="mono small">${h(r.safetyBackup)}</p><p class="mb-0"><span class="spinner-border spinner-border-sm me-2"></span>Restarting RockGold Inventory…</p>` });
       } catch (e) { UI.error(e); }
     };
     el.querySelector('#bk-now').onclick = (e) => UI.busy(e.currentTarget, async () => {
@@ -293,7 +293,7 @@
   async function about(el) {
     const i = await API.call('app.info');
     el.innerHTML = `<div class="panel" style="max-width:820px"><div class="panel-b">
-      <div class="d-flex align-items-center gap-3 mb-3"><div class="logo-mark"><i class="bi bi-box-seam"></i></div><div><div class="fs-5 fw-bold">Canteen Stock Desktop</div><div class="small-muted">Offline canteen and warehouse inventory management</div></div></div>
+      <div class="d-flex align-items-center gap-3 mb-3"><div class="logo-mark"><i class="bi bi-box-seam"></i></div><div><div class="fs-5 fw-bold">RockGold Inventory</div><div class="small-muted">Offline canteen and warehouse inventory management</div></div></div>
       <dl class="kv"><dt>Version</dt><dd>${h(i.version)}</dd><dt>Database schema</dt><dd>v${h(i.schemaVersion)}</dd><dt>Electron</dt><dd>${h(i.electron)}</dd><dt>System</dt><dd>${h(i.platform)}</dd>
       <dt>Database</dt><dd class="mono">${h(i.dbPath)}</dd><dt>Backups</dt><dd class="mono">${h(i.backupsDir)}</dd><dt>Signed in as</dt><dd>${h(App.user.full_name)} (${h(App.roleLabel(App.user.role))})</dd></dl>
       <div class="alert alert-light border small mt-3 mb-0"><i class="bi bi-wifi-off me-1"></i>This application makes no network connections. All data is stored on this computer. Keep regular backups on a USB drive.</div>

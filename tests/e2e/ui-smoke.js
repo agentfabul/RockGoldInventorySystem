@@ -12,7 +12,7 @@ const path = require('path');
 const { app, BrowserWindow } = require('electron');
 
 const shotsDir = path.resolve(process.argv.find((a, i) => i > 1 && !a.startsWith('-') && !a.endsWith('.js')) || 'test-screenshots');
-const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'canteenstock-ui-'));
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'rginventory-ui-'));
 app.setPath('userData', userData);
 fs.mkdirSync(shotsDir, { recursive: true });
 
@@ -192,7 +192,8 @@ async function run() {
   await step('admin switches to warehouse', `
     document.querySelector('#site-switch [data-site=WAREHOUSE]').click(); await __t.sleep(400); await __t.idle();
     if (App.site !== 'WAREHOUSE' || !document.body.classList.contains('site-warehouse')) throw new Error('warehouse theme not applied');
-    if (!document.getElementById('brand-name').textContent.includes('Warehouse')) throw new Error('brand not switched: ' + document.getElementById('brand-name').textContent);
+    if (!document.getElementById('brand-canteen').textContent.includes('Warehouse') || !document.title.includes('Warehouse')) throw new Error('brand not switched: ' + document.getElementById('brand-canteen').textContent);
+    if (!document.getElementById('brand-name').textContent.includes('RockGold Inventory')) throw new Error('product name missing');
     if (!document.querySelector('#nav').textContent.includes('Sections')) throw new Error('nav does not say Sections');
     if ((await API.call('inventory.picker')).some((i) => i.item_name === 'Rice')) throw new Error('canteen item visible in warehouse');`);
   await shot(`${String(n++).padStart(2, '0')}-warehouse-dashboard`);

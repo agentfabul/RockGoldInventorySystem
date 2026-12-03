@@ -16,7 +16,7 @@ const ADMIN_PW = 'Admin-pass-123';
 const STAFF_PW = 'Staff-pass-123';
 
 function tempDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'canteenstock-test-'));
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'rginventory-test-'));
 }
 
 let reqSeq = 0;
