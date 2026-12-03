@@ -4,7 +4,7 @@
  * failures, in-memory sessions with idle timeout, user administration.
  */
 const crypto = require('crypto');
-const { ROLES, LOCKOUT } = require('./constants');
+const { ROLES, ROLE_SITE, LOCKOUT } = require('./constants');
 const { fail, str, clock, fmtStamp, nowStamp, today, nextId } = require('./util');
 const audit = require('./audit');
 const settings = require('./settings');
@@ -48,11 +48,17 @@ function validUsername(v) {
   return s;
 }
 
+function validRole(v) {
+  if (!Object.values(ROLES).includes(v)) fail('VALIDATION', 'Role must be Administrator, Canteen Staff or Warehouse Staff.');
+  return v;
+}
+
 function publicUser(u) {
   if (!u) return null;
   const locked = !!(u.locked_until && u.locked_until > nowStamp());
   return {
     user_id: u.user_id, full_name: u.full_name, username: u.username, role: u.role, status: u.status,
+    site: ROLE_SITE[u.role] || null, // null = administrator (both sites)
     last_login: u.last_login, date_created: u.date_created, failed_attempts: u.failed_attempts,
     locked_until: locked ? u.locked_until : null, locked
   };
@@ -199,7 +205,7 @@ function createUser(ctx, p = {}) {
   const db = ctx.db;
   const fullName = str(p.fullName, 100, { label: 'Full name', required: true });
   const username = validUsername(p.username);
-  const role = p.role === ROLES.ADMIN ? ROLES.ADMIN : p.role === ROLES.STAFF ? ROLES.STAFF : fail('VALIDATION', 'Role must be ADMIN or STAFF.');
+  const role = validRole(p.role);
   const pw = validatePassword(p.password);
   if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) fail('DUPLICATE', `The username "${username}" is already in use.`);
   const id = nextId(db, 'USR');
@@ -214,7 +220,7 @@ function updateUser(ctx, p = {}) {
   const u = requireUser(db, p.userId);
   const fullName = str(p.fullName, 100, { label: 'Full name', required: true });
   const username = validUsername(p.username);
-  const role = p.role === ROLES.ADMIN ? ROLES.ADMIN : p.role === ROLES.STAFF ? ROLES.STAFF : fail('VALIDATION', 'Role must be ADMIN or STAFF.');
+  const role = validRole(p.role);
   const status = p.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE';
   const dup = db.prepare('SELECT user_id FROM users WHERE username = ? AND user_id != ?').get(username, u.user_id);
   if (dup) fail('DUPLICATE', `The username "${username}" is already in use.`);

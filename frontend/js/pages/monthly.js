@@ -32,7 +32,7 @@
           <div class="col-xl-3">
             <div class="panel mb-3"><div class="panel-h"><h3>Month totals</h3></div><div class="panel-b">
               <dl class="kv" style="grid-template-columns:1fr auto"><dt>Items</dt><dd class="num">${t.items}</dd><dt>Items with movement</dt><dd class="num">${t.entries}</dd>
-              <dt>Purchase cost</dt><dd class="num fw-600">${UI.money(t.purchase_cost)}</dd><dt>Consumption cost (FIFO)</dt><dd class="num fw-600">${UI.money(t.consumption_cost)}</dd></dl>
+              <dt>Purchase cost</dt><dd class="num fw-600">${UI.money(t.purchase_cost)}</dd><dt>${App.isWarehouse() ? 'Issued cost (FIFO)' : 'Consumption cost (FIFO)'}</dt><dd class="num fw-600">${UI.money(t.consumption_cost)}</dd></dl>
               ${m.status === 'OPEN' && !m.monthEnded && m.canClose ? '<div class="alert alert-warning small mt-3 mb-0">This month has not ended yet. Closing it now blocks any further entries dated in this month.</div>' : ''}
             </div></div>
             <div class="panel"><div class="panel-h"><h3>Period history</h3></div><div class="panel-b p0" style="max-height:520px;overflow:auto">
@@ -53,7 +53,7 @@
         { key: 'adj_out', label: 'Adj Out', num: true, render: (r) => UI.qty(r.adj_out) },
         { key: 'ending', label: 'Ending', num: true, render: (r) => `<strong>${UI.qty(r.ending)}</strong>` },
         { key: 'purchase_cost', label: 'Purchase cost', num: true, render: (r) => UI.money(r.purchase_cost) },
-        { key: 'consumption_cost', label: 'Consumption cost', num: true, render: (r) => UI.money(r.consumption_cost) }
+        { key: 'consumption_cost', label: App.isWarehouse() ? 'Issued cost' : 'Consumption cost', num: true, render: (r) => UI.money(r.consumption_cost) }
       ], {
         rows: m.rows, initialSort: 'item_name', pageSize: 50,
         empty: UI.emptyState('calendar-x', 'No balances or movements in this month'),

@@ -9,6 +9,8 @@ const settings = require('./settings');
 const inventory = require('./inventory');
 const monthly = require('./monthly');
 const supplier = require('./supplier');
+const siteSvc = require('./site');
+const { SITES } = require('./constants');
 
 function resolvePeriod(p) {
   if (p.mode === 'range' || (p.from && p.to && !p.month)) {
@@ -24,6 +26,7 @@ function resolvePeriod(p) {
 
 function getData(ctx, p = {}) {
   const db = ctx.db;
+  const site = siteSvc.must(ctx.site);
   const period = resolvePeriod(p);
   const set = settings.getAll(db);
   const { start, end } = period;
@@ -35,29 +38,29 @@ function getData(ctx, p = {}) {
     summary = m.rows;
     periodStatus = m.status;
   } else {
-    summary = monthly.liveRows(db, { start, end });
+    summary = monthly.liveRows(db, { start, end }, site);
   }
 
-  const masterlist = inventory.buildRows(db);
+  const masterlist = inventory.buildRows(db, { site });
   const stockIn = db.prepare(`
     SELECT s.*, i.item_name, i.unit, c.category_name, sp.supplier_name
     FROM stock_in s JOIN items i ON i.item_id = s.item_id LEFT JOIN categories c ON c.category_id = i.category_id
     LEFT JOIN suppliers sp ON sp.supplier_id = s.supplier_id
-    WHERE s.purchase_date BETWEEN ? AND ? ORDER BY s.purchase_date, s.transaction_id`).all(start, end);
+    WHERE s.purchase_date BETWEEN ? AND ? AND i.site = ? ORDER BY s.purchase_date, s.transaction_id`).all(start, end, site);
   const stockOut = db.prepare(`
     SELECT o.*, i.item_name, i.unit, c.category_name, ROUND(o.quantity_used * o.unit_cost, 2) AS total_cost
     FROM stock_out o JOIN items i ON i.item_id = o.item_id LEFT JOIN categories c ON c.category_id = i.category_id
-    WHERE o.consumption_date BETWEEN ? AND ? ORDER BY o.consumption_date, o.transaction_id, o.id`).all(start, end);
+    WHERE o.consumption_date BETWEEN ? AND ? AND i.site = ? ORDER BY o.consumption_date, o.transaction_id, o.id`).all(start, end, site);
   const adjustments = db.prepare(`
     SELECT a.*, i.item_name, i.unit FROM adjustments a JOIN items i ON i.item_id = a.item_id
-    WHERE a.date BETWEEN ? AND ? ORDER BY a.date, a.adjustment_id`).all(start, end);
+    WHERE a.date BETWEEN ? AND ? AND i.site = ? ORDER BY a.date, a.adjustment_id`).all(start, end, site);
   const ledgerRows = db.prepare(`
     SELECT t.*, i.unit FROM transactions t JOIN items i ON i.item_id = t.item_id
-    WHERE t.date BETWEEN ? AND ? ORDER BY t.date, t.transaction_id`).all(start, end);
+    WHERE t.date BETWEEN ? AND ? AND i.site = ? ORDER BY t.date, t.transaction_id`).all(start, end, site);
   const purchases = db.prepare(`
     SELECT p.*, s.supplier_name, (SELECT COUNT(*) FROM purchase_details d WHERE d.purchase_id = p.purchase_id) AS line_count
     FROM purchases p JOIN suppliers s ON s.supplier_id = p.supplier_id
-    WHERE p.purchase_date BETWEEN ? AND ? ORDER BY p.purchase_date, p.purchase_id`).all(start, end);
+    WHERE p.purchase_date BETWEEN ? AND ? AND p.site = ? ORDER BY p.purchase_date, p.purchase_id`).all(start, end, site);
   const suppliers = supplier.list(ctx);
 
   const sum = (rows, k) => r2(rows.reduce((a, r) => a + (Number(r[k]) || 0), 0));
@@ -113,13 +116,15 @@ function getData(ctx, p = {}) {
   const noticeEnd = addDays(t, settings.getNum(db, 'EXPIRY_NOTICE_DAYS'));
   const expiry = db.prepare(`
     SELECT b.*, i.item_name, i.unit FROM batches b JOIN items i ON i.item_id = b.item_id
-    WHERE b.remaining_quantity > 0 AND b.expiration_date IS NOT NULL AND b.expiration_date <= ?
-    ORDER BY b.expiration_date, b.batch_id`).all(noticeEnd)
+    WHERE b.remaining_quantity > 0 AND b.expiration_date IS NOT NULL AND b.expiration_date <= ? AND i.site = ?
+    ORDER BY b.expiration_date, b.batch_id`).all(noticeEnd, site)
     .map((b) => Object.assign(b, { state: b.expiration_date < t ? 'EXPIRED' : 'EXPIRING', days: daysBetween(t, b.expiration_date) }));
   const lowStock = masterlist.filter((r) => r.item_status === 'ACTIVE' && (r.flags.includes('LOW STOCK') || r.flags.includes('OUT OF STOCK')));
 
   return {
-    canteenName: set.CANTEEN_NAME, currency: set.CURRENCY_SYMBOL, generated: nowStamp(), generatedBy: ctx.user ? ctx.user.full_name : '',
+    // canteenName = display name of the report's site (kept under this key for the PDF/Excel renderers).
+    site, siteLabel: site === SITES.WAREHOUSE ? 'Warehouse' : 'Canteen', isWarehouse: site === SITES.WAREHOUSE,
+    canteenName: siteSvc.displayName(set, site), currency: set.CURRENCY_SYMBOL, generated: nowStamp(), generatedBy: ctx.user ? ctx.user.full_name : '',
     period, periodStatus, summary, masterlist, stockIn, initRows, addRows, stockOut, adjustments, ledger: ledgerRows,
     purchases, suppliers, totals, analytics, lowStock, expiry,
     signatories: { prepared: set.PREPARED_BY, checked: set.CHECKED_BY, approved: set.APPROVED_BY }
@@ -190,7 +195,7 @@ function renderHtml(d) {
   footer { margin-top: 14px; font-size: 7.5pt; color: #888; text-align: center; }
 </style></head><body>
 <header>
-  <div><h1>${esc(d.canteenName)}</h1><div class="sub">Canteen Inventory Report · <strong>${esc(d.period.label)}</strong> (${esc(d.period.start)} to ${esc(d.period.end)})
+  <div><h1>${esc(d.canteenName)}</h1><div class="sub">${esc(d.siteLabel)} Inventory Report · <strong>${esc(d.period.label)}</strong> (${esc(d.period.start)} to ${esc(d.period.end)})
   ${d.period.isMonth ? ` · <span class="badge">${esc(d.periodStatus)}</span>` : ''}</div></div>
   <div class="meta">Generated ${esc(d.generated)}${d.generatedBy ? `<br>by ${esc(d.generatedBy)}` : ''}</div>
 </header>
@@ -223,11 +228,12 @@ ${table(inCols, d.addRows, { total: { total_cost: sumOf(d.addRows, 'total_cost')
 </section>
 
 <section id="sec-stockout">
-<h2>4. Stock Out (Consumption)</h2>
+<h2>4. Stock Out (${d.isWarehouse ? 'Issued' : 'Consumption'})</h2>
 ${table([
     { h: 'Date', v: 'consumption_date' }, { h: 'Txn ID', v: 'transaction_id' }, { h: 'Item', v: 'item_name' }, { h: 'Batch', v: 'batch_id' },
     { h: 'Qty Used', v: 'quantity_used', qty: true }, { h: 'Unit', v: 'unit' }, { h: 'Unit Cost', v: 'unit_cost', money: true },
-    { h: 'Total Cost', v: 'total_cost', money: true }, { h: 'Purpose', v: 'purpose' }, { h: 'Recorded By', v: 'recorded_by' }, { h: 'Remarks', v: 'remarks' }
+    { h: 'Total Cost', v: 'total_cost', money: true }, ...(d.isWarehouse ? [{ h: 'Issued To', v: 'issued_to' }] : []),
+    { h: 'Purpose', v: 'purpose' }, { h: 'Recorded By', v: 'recorded_by' }, { h: 'Remarks', v: 'remarks' }
   ], d.stockOut, { total: { total_cost: sumOf(d.stockOut, 'total_cost') } })}
 </section>
 
@@ -267,7 +273,7 @@ ${table([
 </section>
 
 <div class="sigs">${sig('Prepared By', d.signatories.prepared)}${sig('Checked By', d.signatories.checked)}${sig('Approved By', d.signatories.approved)}</div>
-<footer>Canteen Stock · ${esc(d.canteenName)} · ${esc(d.period.label)} · All figures computed from the transaction ledger and batches.</footer>
+<footer>${esc(d.siteLabel)} Stock · ${esc(d.canteenName)} · ${esc(d.period.label)} · All figures computed from the transaction ledger and batches.</footer>
 </body></html>`;
 }
 

@@ -5,7 +5,7 @@
  * and ledger transaction. Validation happens before any write; the router runs
  * the whole call in one SQLite transaction, so any error rolls everything back.
  */
-const { TXN, STOCK_TYPE } = require('./constants');
+const { TXN, STOCK_TYPE, SITES } = require('./constants');
 const { fail, str, qty, money, date, r2, r3, nextId, nowStamp, today, nameKey, similarNames } = require('./util');
 const ledger = require('./ledger');
 const batchSvc = require('./batch');
@@ -13,6 +13,7 @@ const audit = require('./audit');
 const category = require('./category');
 const supplier = require('./supplier');
 const inventory = require('./inventory');
+const siteSvc = require('./site');
 
 const KINDS = {
   INITIAL: { txn: TXN.INITIAL, stockType: STOCK_TYPE.INITIAL, newItems: true, label: 'Initial Stock' },
@@ -20,9 +21,15 @@ const KINDS = {
   ADDITIONAL: { txn: TXN.ADDITIONAL, stockType: STOCK_TYPE.ADDITIONAL, newItems: false, label: 'Additional Stock' }
 };
 
-function validateHeader(db, p) {
+/** Unit price. Required for the canteen; optional for the warehouse (blank = 0, quantity-only stock). */
+function unitPrice(v, label, site) {
+  if (site === SITES.WAREHOUSE && (v === '' || v === null || v === undefined)) return 0;
+  return money(v, label);
+}
+
+function validateHeader(db, p, site) {
   return {
-    purchaseDate: ledger.txnDate(db, p.purchaseDate, 'Purchase date'),
+    purchaseDate: ledger.txnDate(db, p.purchaseDate, 'Purchase date', site),
     supplier: supplier.requireSupplier(db, p.supplierId, { activeOnly: true }),
     reference: str(p.referenceNumber, 60, { label: 'Invoice / reference no.' }),
     remarks: str(p.remarks, 250, { label: 'Remarks' })
@@ -36,7 +43,7 @@ function validateExpiry(v, purchaseDate, label) {
 }
 
 /** Validates new-item lines including duplicate and similar-name rules. */
-function validateNewItemLines(db, lines, header, confirmSimilar) {
+function validateNewItemLines(db, site, lines, header, confirmSimilar) {
   const out = [];
   const seen = new Map();
   const duplicates = [];
@@ -44,19 +51,19 @@ function validateNewItemLines(db, lines, header, confirmSimilar) {
     const n = i + 1;
     const pre = lines.length > 1 ? `Line ${n}: ` : '';
     const name = str(l.itemName, 100, { label: `${pre}Item name`, required: true });
-    const cat = category.requireCategory(db, l.categoryId, { activeOnly: true });
+    const cat = category.requireCategory(db, l.categoryId, site, { activeOnly: true });
     const unit = str(l.unit, 20, { label: `${pre}Unit`, required: true });
     const quantity = qty(l.quantity, `${pre}Quantity`);
-    const unitPrice = money(l.unitPrice, `${pre}Unit price`);
+    const price = unitPrice(l.unitPrice, `${pre}Unit price`, site);
     const minimum = qty(l.minimumStock === '' || l.minimumStock === undefined || l.minimumStock === null ? 0 : l.minimumStock, `${pre}Minimum stock`, { allowZero: true });
     const expiry = validateExpiry(l.expirationDate, header.purchaseDate, `${pre}Expiration date`);
     const key = nameKey(name);
-    const existing = inventory.findByName(db, name);
+    const existing = inventory.findByName(db, name, site);
     if (existing) duplicates.push({ line: n, itemName: name, existingId: existing.item_id, existingName: existing.item_name });
     if (seen.has(key)) fail('DUPLICATE_ITEM', `Line ${n}: "${name}" is entered more than once in this form (also on line ${seen.get(key)}). Combine them into one line.`);
     seen.set(key, n);
     out.push({
-      line: n, itemName: name, categoryId: cat.category_id, unit, quantity, unitPrice, minimum, expiry,
+      line: n, itemName: name, categoryId: cat.category_id, unit, quantity, unitPrice: price, minimum, expiry,
       description: str(l.description, 250, { label: `${pre}Description` }),
       remarks: str(l.remarks, 250, { label: `${pre}Remarks` })
     });
@@ -70,7 +77,7 @@ function validateNewItemLines(db, lines, header, confirmSimilar) {
   if (!confirmSimilar) {
     const warnings = [];
     out.forEach((l) => {
-      const similar = inventory.findSimilar(db, l.itemName);
+      const similar = inventory.findSimilar(db, l.itemName, site);
       for (const o of out) if (o !== l && similarNames(o.itemName, l.itemName)) similar.push({ item_id: `line ${o.line}`, item_name: o.itemName });
       if (similar.length) warnings.push({ line: l.line, itemName: l.itemName, similar: similar.slice(0, 8) });
     });
@@ -81,16 +88,16 @@ function validateNewItemLines(db, lines, header, confirmSimilar) {
   return out;
 }
 
-function validateAdditionalLines(db, lines, header) {
+function validateAdditionalLines(db, site, lines, header) {
   return lines.map((l, i) => {
     const n = i + 1;
     const pre = lines.length > 1 ? `Line ${n}: ` : '';
-    const item = inventory.requireItem(db, l.itemId);
+    const item = inventory.requireItem(db, l.itemId, site);
     if (item.status !== 'ACTIVE') fail('VALIDATION', `${pre}"${item.item_name}" is inactive. An administrator must reactivate it before stock can be added.`);
     return {
       line: n, item,
       quantity: qty(l.quantity, `${pre}Additional quantity`),
-      unitPrice: money(l.unitPrice, `${pre}Unit price`),
+      unitPrice: unitPrice(l.unitPrice, `${pre}Unit price`, site),
       expiry: validateExpiry(l.expirationDate, header.purchaseDate, `${pre}Expiration date`),
       remarks: str(l.remarks, 250, { label: `${pre}Remarks` })
     };
@@ -103,6 +110,7 @@ function validateAdditionalLines(db, lines, header) {
  */
 function record(ctx, kind, p) {
   const db = ctx.db;
+  const site = siteSvc.must(ctx.site);
   const k = KINDS[kind];
   if (!k) fail('INTERNAL', 'Unknown stock-in kind.');
   const lines = Array.isArray(p.lines) ? p.lines : [];
@@ -111,15 +119,15 @@ function record(ctx, kind, p) {
   if (kind === 'NEW_ITEM' && lines.length !== 1) fail('VALIDATION', 'New Item Registration records exactly one item.');
 
   // ---- validate everything first
-  const header = validateHeader(db, p);
-  const valid = k.newItems ? validateNewItemLines(db, lines, header, !!p.confirmSimilar) : validateAdditionalLines(db, lines, header);
+  const header = validateHeader(db, p, site);
+  const valid = k.newItems ? validateNewItemLines(db, site, lines, header, !!p.confirmSimilar) : validateAdditionalLines(db, site, lines, header);
 
   // ---- write
   const ts = nowStamp();
   const purchaseId = nextId(db, 'PUR');
   const total = r2(valid.reduce((a, l) => a + r2(l.quantity * l.unitPrice), 0));
-  db.prepare(`INSERT INTO purchases(purchase_id, purchase_date, supplier_id, reference_number, total_amount, entry_type, recorded_by, remarks, timestamp)
-              VALUES (?,?,?,?,?,?,?,?,?)`).run(purchaseId, header.purchaseDate, header.supplier.supplier_id, header.reference, total,
+  db.prepare(`INSERT INTO purchases(purchase_id, site, purchase_date, supplier_id, reference_number, total_amount, entry_type, recorded_by, remarks, timestamp)
+              VALUES (?,?,?,?,?,?,?,?,?,?)`).run(purchaseId, site, header.purchaseDate, header.supplier.supplier_id, header.reference, total,
     k.stockType, ctx.user.full_name, header.remarks, ts);
 
   const results = [];
@@ -127,10 +135,10 @@ function record(ctx, kind, p) {
     let item = l.item;
     if (!item) {
       const itemId = nextId(db, 'ITM');
-      db.prepare(`INSERT INTO items(item_id, item_name, name_key, category_id, unit, minimum_stock, description, date_created, status, created_by, updated_at)
-                  VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(itemId, l.itemName, nameKey(l.itemName), l.categoryId, l.unit, l.minimum,
+      db.prepare(`INSERT INTO items(item_id, site, item_name, name_key, category_id, unit, minimum_stock, description, date_created, status, created_by, updated_at)
+                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(itemId, site, l.itemName, nameKey(l.itemName), l.categoryId, l.unit, l.minimum,
         l.description, today(), 'ACTIVE', ctx.user.full_name, ts);
-      item = inventory.requireItem(db, itemId);
+      item = inventory.requireItem(db, itemId, site);
     }
     const previous = ledger.balance(db, item.item_id);
     const lineTotal = r2(l.quantity * l.unitPrice);
@@ -168,7 +176,7 @@ function recent(ctx, p = {}) {
   const limit = Math.min(Number(p.limit) || 10, 100);
   return ctx.db.prepare(`SELECT p.*, s.supplier_name, (SELECT COUNT(*) FROM purchase_details d WHERE d.purchase_id = p.purchase_id) AS line_count
                          FROM purchases p JOIN suppliers s ON s.supplier_id = p.supplier_id
-                         ORDER BY p.timestamp DESC, p.purchase_id DESC LIMIT ?`).all(limit);
+                         WHERE p.site = ? ORDER BY p.timestamp DESC, p.purchase_id DESC LIMIT ?`).all(siteSvc.must(ctx.site), limit);
 }
 
-module.exports = { KINDS, record, recent };
+module.exports = { KINDS, record, recent, unitPrice };

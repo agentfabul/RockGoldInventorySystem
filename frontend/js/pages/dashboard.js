@@ -19,6 +19,7 @@
   App.register('dashboard', {
     title: 'Dashboard', usesPeriod: true,
     async render(el) {
+      const IN_COLOR = App.isWarehouse() ? '#2F5D8A' : '#245C45'; // stock-in series follows the site theme
       const { month, year } = App.period;
       const d = await API.call('dashboard.get', { month, year });
       const c = d.cards;
@@ -37,7 +38,7 @@
           ${card('box-seam', 'ic-green', 'Items in stock', c.itemsInStock, `Stock value ${UI.money(c.stockValue)}`, 'availability?f=AVAILABLE')}
           ${card('box-arrow-in-down', 'ic-green', 'Initial / new item stock', `${c.initialEntries} <small class="fs-6 text-muted">entries</small>`, UI.money(c.initialCost), 'transactions?type=INITIAL STOCK')}
           ${card('plus-circle', 'ic-amber', 'Additional stock', `${c.additionalEntries} <small class="fs-6 text-muted">entries</small>`, UI.money(c.additionalCost), 'transactions?type=ADDITIONAL STOCK')}
-          ${card('box-arrow-up', 'ic-red', 'Consumption', `${c.consumptionEntries} <small class="fs-6 text-muted">entries</small>`, `FIFO cost ${UI.money(c.consumptionCost)}`, 'transactions?type=STOCK OUT')}
+          ${card('box-arrow-up', 'ic-red', App.t('Consumption'), `${c.consumptionEntries} <small class="fs-6 text-muted">entries</small>`, `FIFO cost ${UI.money(c.consumptionCost)}`, 'transactions?type=STOCK OUT')}
           ${card('cash-coin', 'ic-cream', 'Monthly purchase expenses', UI.money(c.purchaseExpense), `${c.purchaseCount} purchase${c.purchaseCount === 1 ? '' : 's'}`, 'reports')}
           ${card('exclamation-triangle', 'ic-amber', 'Low stock', c.lowStock, 'At or below minimum', 'availability?f=LOW')}
           ${card('x-octagon', 'ic-red', 'Out of stock', c.outOfStock, 'No quantity available', 'availability?f=OUT')}
@@ -45,15 +46,15 @@
         </div>
         <div class="row g-3 mb-3">
           <div class="col-xl-8"><div class="panel h-100"><div class="panel-h"><h3>Stock in vs stock out (peso value, 12 months)</h3></div><div class="panel-b"><div class="chart-box tall"><canvas id="ch-inout"></canvas></div></div></div></div>
-          <div class="col-xl-4"><div class="panel h-100"><div class="panel-h"><h3>Inventory value by category</h3></div><div class="panel-b"><div class="chart-box tall"><canvas id="ch-cat"></canvas></div></div></div></div>
+          <div class="col-xl-4"><div class="panel h-100"><div class="panel-h"><h3>Inventory value by ${App.t('category')}</h3></div><div class="panel-b"><div class="chart-box tall"><canvas id="ch-cat"></canvas></div></div></div></div>
           <div class="col-xl-6"><div class="panel h-100"><div class="panel-h"><h3>Initial vs additional purchases</h3></div><div class="panel-b"><div class="chart-box"><canvas id="ch-initadd"></canvas></div></div></div></div>
           <div class="col-xl-6"><div class="panel h-100"><div class="panel-h"><h3>Purchase expense trend</h3></div><div class="panel-b"><div class="chart-box"><canvas id="ch-exp"></canvas></div></div></div></div>
-          <div class="col-xl-6"><div class="panel h-100"><div class="panel-h"><h3>Top 10 consumed items · ${h(d.label)}</h3><span class="small-muted">by FIFO value</span></div><div class="panel-b"><div class="chart-box tall"><canvas id="ch-top"></canvas></div></div></div></div>
+          <div class="col-xl-6"><div class="panel h-100"><div class="panel-h"><h3>Top 10 ${App.t('consumed')} items · ${h(d.label)}</h3><span class="small-muted">by FIFO value</span></div><div class="panel-b"><div class="chart-box tall"><canvas id="ch-top"></canvas></div></div></div></div>
           <div class="col-xl-6"><div class="panel h-100"><div class="panel-h"><h3>Monthly movement by transaction type</h3><span class="small-muted">number of entries</span></div><div class="panel-b"><div class="chart-box tall"><canvas id="ch-move"></canvas></div></div></div></div>
         </div>
         <div class="row g-3">
           ${list('Recent purchases', 'cart', d.lists.recentPurchases, (p) => `<li><div><div class="fw-600">${h(p.supplier_name)}</div><div class="small-muted">${UI.date(p.purchase_date)} · ${p.line_count} line(s) · <span class="mono">${h(p.purchase_id)}</span></div></div><div class="num fw-600">${UI.money(p.total_amount)}</div></li>`, 'No purchases this month', 'transactions?type=ADDITIONAL STOCK')}
-          ${list('Recent consumption', 'box-arrow-up', d.lists.recentConsumption, (t) => `<li><div><div class="fw-600">${h(t.item_name)}</div><div class="small-muted">${UI.date(t.date)} · ${h(t.remarks)}</div></div><div class="num text-danger">−${UI.qtyUnit(t.quantity, t.unit)}</div></li>`, 'No consumption this month', 'transactions?type=STOCK OUT')}
+          ${list(App.isWarehouse() ? 'Recently issued' : 'Recent consumption', 'box-arrow-up', d.lists.recentConsumption, (t) => `<li><div><div class="fw-600">${h(t.item_name)}</div><div class="small-muted">${UI.date(t.date)} · ${h(t.remarks)}</div></div><div class="num text-danger">−${UI.qtyUnit(t.quantity, t.unit)}</div></li>`, 'No consumption this month', 'transactions?type=STOCK OUT')}
           ${list('Recent adjustments', 'sliders', d.lists.recentAdjustments, (a) => `<li><div><div class="fw-600">${h(a.item_name)}</div><div class="small-muted">${UI.date(a.date)} · ${h(a.adjustment_type)} · ${h(a.reason)}</div></div><div class="num">${a.direction === 'INCREASE' ? '+' : '−'}${UI.qtyUnit(a.quantity, a.unit)}</div></li>`, 'No adjustments this month')}
           ${list('Low stock alerts', 'exclamation-triangle', d.lists.lowStock, (i) => `<li data-item="${h(i.item_id)}" style="cursor:pointer"><div><div class="fw-600">${h(i.item_name)}</div><div class="small-muted">Minimum ${UI.qty(i.minimum_stock)} ${h(i.unit)}</div></div><div class="text-end">${UI.badge(i.status)}<div class="num small">${UI.qtyUnit(i.available, i.unit)}</div></div></li>`, 'No low-stock items', 'availability?f=LOW')}
           ${list('Expiration alerts', 'hourglass-split', d.lists.expiring, (b) => `<li data-item="${h(b.item_id)}" style="cursor:pointer"><div><div class="fw-600">${h(b.item_name)}</div><div class="small-muted">Batch <span class="mono">${h(b.batch_id)}</span> · ${UI.qtyUnit(b.remaining_quantity, b.unit)}</div></div><div class="text-end">${UI.badge(b.expired ? 'EXPIRED' : 'EXPIRING SOON')}<div class="small">${UI.date(b.expiration_date)}</div></div></li>`, 'Nothing expiring soon', 'availability?f=EXPIRING')}
@@ -88,7 +89,7 @@
       make('ch-inout', {
         type: 'bar',
         data: { labels: ch.labels, datasets: [
-          { label: 'Stock in', data: ch.stockInValue, backgroundColor: '#245C45', borderRadius: 4 },
+          { label: 'Stock in', data: ch.stockInValue, backgroundColor: IN_COLOR, borderRadius: 4 },
           { label: 'Stock out', data: ch.stockOutValue, backgroundColor: '#C8372D', borderRadius: 4 }] },
         options: { maintainAspectRatio: false, plugins: { tooltip: moneyTip }, scales: { y: moneyAxis, x: { grid: { display: false } } } }
       });
@@ -102,26 +103,26 @@
       make('ch-initadd', {
         type: 'bar',
         data: { labels: ch.labels, datasets: [
-          { label: 'Initial / new item', data: ch.initialValue, backgroundColor: '#245C45', borderRadius: 4, stack: 's' },
+          { label: 'Initial / new item', data: ch.initialValue, backgroundColor: IN_COLOR, borderRadius: 4, stack: 's' },
           { label: 'Additional', data: ch.additionalValue, backgroundColor: '#C98A0B', borderRadius: 4, stack: 's' }] },
         options: { maintainAspectRatio: false, plugins: { tooltip: moneyTip }, scales: { y: Object.assign({ stacked: true }, moneyAxis), x: { stacked: true, grid: { display: false } } } }
       });
       make('ch-exp', {
         type: 'line',
-        data: { labels: ch.labels, datasets: [{ label: 'Purchase expenses', data: ch.purchaseExpense, borderColor: '#245C45', backgroundColor: 'rgba(36,92,69,.12)', fill: true, tension: .3, pointRadius: 3 }] },
+        data: { labels: ch.labels, datasets: [{ label: 'Purchase expenses', data: ch.purchaseExpense, borderColor: IN_COLOR, backgroundColor: App.isWarehouse() ? 'rgba(47,93,138,.12)' : 'rgba(36,92,69,.12)', fill: true, tension: .3, pointRadius: 3 }] },
         options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: moneyTip }, scales: { y: moneyAxis, x: { grid: { display: false } } } }
       });
       if (ch.topConsumed.length) {
         make('ch-top', {
           type: 'bar',
-          data: { labels: ch.topConsumed.map((t) => t.item_name), datasets: [{ label: 'Consumption value', data: ch.topConsumed.map((t) => t.value), backgroundColor: '#C8372D', borderRadius: 4 }] },
+          data: { labels: ch.topConsumed.map((t) => t.item_name), datasets: [{ label: App.isWarehouse() ? 'Issued value' : 'Consumption value', data: ch.topConsumed.map((t) => t.value), backgroundColor: '#C8372D', borderRadius: 4 }] },
           options: {
             indexAxis: 'y', maintainAspectRatio: false,
             plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => { const t = ch.topConsumed[c.dataIndex]; return `${peso(t.value)} · ${UI.qty(t.quantity)} ${t.unit} (${t.entries} entr${t.entries === 1 ? 'y' : 'ies'})`; } } } },
             scales: { x: moneyAxis, y: { grid: { display: false } } }
           }
         });
-      } else el.querySelector('#ch-top').parentElement.innerHTML = UI.emptyState('bar-chart', 'No consumption recorded this month');
+      } else el.querySelector('#ch-top').parentElement.innerHTML = UI.emptyState('bar-chart', App.isWarehouse() ? 'Nothing issued this month' : 'No consumption recorded this month');
       make('ch-move', {
         type: 'bar',
         data: { labels: ch.labels, datasets: ch.movementByType.map((m) => ({ label: m.type, data: m.counts, backgroundColor: TYPE_COLORS[m.type], stack: 's', borderRadius: 2 })) },

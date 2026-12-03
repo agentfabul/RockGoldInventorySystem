@@ -65,8 +65,8 @@
           <div class="panel-b hdr">${headerHtml('is')}</div>
           <div class="panel-b pt-0">
             <div class="table-wrap"><table class="table lines-table align-top"><thead><tr>
-              <th style="min-width:200px">Item name *</th><th style="min-width:150px">Category *</th><th style="width:110px">Unit *</th><th style="width:110px">Initial qty *</th>
-              <th style="width:120px">Unit price *</th><th class="num" style="width:110px">Total cost</th><th style="width:150px">Expiration</th><th style="width:100px">Min. stock</th><th style="min-width:140px">Remarks</th><th></th></tr></thead>
+              <th style="min-width:200px">Item name *</th><th style="min-width:150px">${App.t('Category')} *</th><th style="width:110px">Unit *</th><th style="width:110px">Initial qty *</th>
+              <th style="width:120px">Unit price${App.priceRequired() ? ' *' : ''}</th><th class="num" style="width:110px">Total cost</th><th style="width:150px">Expiration</th><th style="width:100px">Min. stock</th><th style="min-width:140px">Remarks</th><th></th></tr></thead>
               <tbody id="is-lines"></tbody></table></div>
             <button type="button" class="btn btn-sm btn-outline-primary" id="is-add"><i class="bi bi-plus-lg me-1"></i>Add line</button>
             <span class="small-muted ms-2">If an item already exists, use <a href="#" id="is-goadd">Additional Stock</a>.</span>
@@ -89,11 +89,11 @@
       };
       const addLine = () => {
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td><input class="form-control" data-f="itemName" maxlength="100" required placeholder="e.g. Rice"><div class="line-warn" data-warn></div></td>
+        tr.innerHTML = `<td><input class="form-control" data-f="itemName" maxlength="100" required placeholder="e.g. ${App.isWarehouse() ? 'Apron' : 'Rice'}"><div class="line-warn" data-warn></div></td>
           <td><select class="form-select" data-f="categoryId" required>${catOpts}</select></td>
           <td><select class="form-select" data-f="unit" required>${Shared.unitOptions('')}</select></td>
           <td><input type="number" class="form-control" data-f="quantity" min="0.001" step="0.001" required></td>
-          <td><input type="number" class="form-control" data-f="unitPrice" min="0" step="0.01" required></td>
+          <td><input type="number" class="form-control" data-f="unitPrice" min="0" step="0.01" ${App.priceRequired() ? 'required' : 'placeholder="Optional"'}></td>
           <td class="num pt-2" data-total>${UI.money(0)}</td>
           <td><input type="date" class="form-control" data-f="expirationDate"></td>
           <td><input type="number" class="form-control" data-f="minimumStock" min="0" step="0.001" placeholder="0"></td>
@@ -175,13 +175,13 @@
       let items = await API.call('inventory.picker', {});
       el.innerHTML = `
         <div class="op-header op-additional"><i class="bi bi-plus-circle big"></i><div><h2>Option B · Additional Stock</h2>
-          <p>Add purchased quantity to items that already exist (e.g. Rice 20 kg + 10 kg = 30 kg). Each line becomes its own batch with its own date, supplier, price and expiry.</p></div></div>
+          <p>Add purchased quantity to items that already exist (e.g. ${App.isWarehouse() ? 'Apron 24 pcs + 10 pcs = 34 pcs' : 'Rice 20 kg + 10 kg = 30 kg'}). Each line becomes its own batch with its own date, supplier, price and expiry.</p></div></div>
         <form class="panel" id="as-form" novalidate>
           <div class="panel-b hdr">${headerHtml('as')}</div>
           <div class="panel-b pt-0">
             <div class="table-wrap" style="overflow:visible"><table class="table lines-table align-top"><thead><tr>
               <th style="min-width:240px">Item *</th><th class="num" style="width:120px">Current qty</th><th style="width:120px">Additional qty *</th><th style="width:70px">Unit</th>
-              <th style="width:120px">Unit price *</th><th class="num" style="width:110px">Total cost</th><th style="width:150px">Expiration</th><th style="min-width:140px">Remarks</th><th></th></tr></thead>
+              <th style="width:120px">Unit price${App.priceRequired() ? ' *' : ''}</th><th class="num" style="width:110px">Total cost</th><th style="width:150px">Expiration</th><th style="min-width:140px">Remarks</th><th></th></tr></thead>
               <tbody id="as-lines"></tbody></table></div>
             <button type="button" class="btn btn-sm btn-outline-primary" id="as-add"><i class="bi bi-plus-lg me-1"></i>Add line</button>
             <span class="small-muted ms-2">Item not in the list? Register it with <a href="#" id="as-gonew">New Item</a>.</span>
@@ -228,7 +228,7 @@
           <td class="num pt-2" data-cur>—</td>
           <td><input type="number" class="form-control" data-f="quantity" min="0.001" step="0.001" required></td>
           <td class="pt-2" data-unit>—</td>
-          <td><input type="number" class="form-control" data-f="unitPrice" min="0" step="0.01" required></td>
+          <td><input type="number" class="form-control" data-f="unitPrice" min="0" step="0.01" ${App.priceRequired() ? 'required' : 'placeholder="Optional"'}></td>
           <td class="num pt-2" data-total>${UI.money(0)}</td>
           <td><input type="date" class="form-control" data-f="expirationDate"></td>
           <td><input class="form-control" data-f="remarks" maxlength="250"></td>
@@ -305,16 +305,16 @@
       let requestId = UI.rid();
       el.innerHTML = `
         <div class="op-header op-new"><i class="bi bi-stars big"></i><div><h2>Option C · New Item Registration</h2>
-          <p>Register a single item that is being bought for the first time (e.g. Margarine, 5 packs). Use Additional Stock for items already in the masterlist.</p></div></div>
+          <p>Register a single item that is being bought for the first time (e.g. ${App.isWarehouse() ? 'Vacuum Cleaner, 1 unit' : 'Margarine, 5 packs'}). Use Additional Stock for items already in the masterlist.</p></div></div>
         <form class="panel" id="ni-form" novalidate style="max-width:980px">
           <div class="panel-b hdr">${headerHtml('ni')}</div>
           <div class="panel-b border-top">
             <div class="row g-3">
-              <div class="col-md-6"><label class="form-label req">Item name</label><input class="form-control" name="itemName" maxlength="100" required placeholder="e.g. Margarine"><div class="line-warn" id="ni-warn"></div></div>
-              <div class="col-md-4"><label class="form-label req">Category</label><select class="form-select" name="categoryId" required>${await Shared.categoryOptions('')}</select></div>
+              <div class="col-md-6"><label class="form-label req">Item name</label><input class="form-control" name="itemName" maxlength="100" required placeholder="e.g. ${App.isWarehouse() ? 'Vacuum Cleaner' : 'Margarine'}"><div class="line-warn" id="ni-warn"></div></div>
+              <div class="col-md-4"><label class="form-label req">${App.t('Category')}</label><select class="form-select" name="categoryId" required>${await Shared.categoryOptions('')}</select></div>
               <div class="col-md-2"><label class="form-label req">Unit</label><select class="form-select" name="unit" required>${Shared.unitOptions('')}</select></div>
               <div class="col-md-2"><label class="form-label req">Quantity</label><input type="number" class="form-control" name="quantity" min="0.001" step="0.001" required></div>
-              <div class="col-md-2"><label class="form-label req">Unit price</label><input type="number" class="form-control" name="unitPrice" min="0" step="0.01" required></div>
+              <div class="col-md-2"><label class="form-label ${App.priceRequired() ? 'req' : ''}">Unit price${App.priceRequired() ? '' : ' <span class="text-muted fw-normal">(optional)</span>'}</label><input type="number" class="form-control" name="unitPrice" min="0" step="0.01" ${App.priceRequired() ? 'required' : 'placeholder="Optional"'}></div>
               <div class="col-md-2"><label class="form-label">Total cost</label><div class="form-control bg-light fw-600" id="ni-total">${UI.money(0)}</div></div>
               <div class="col-md-3"><label class="form-label">Expiration date</label><input type="date" class="form-control" name="expirationDate"></div>
               <div class="col-md-3"><label class="form-label">Minimum stock level</label><input type="number" class="form-control" name="minimumStock" min="0" step="0.001" placeholder="0"></div>

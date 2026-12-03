@@ -13,6 +13,8 @@
       return this._sups;
     },
     invalidate() { this._cats = null; this._sups = null; },
+    /** Categories and supplier figures are per site: called on sign-in and site switch. */
+    clearCache() { this.invalidate(); },
 
     unitOptions(selected) {
       const units = App.constants.units || [];
@@ -20,7 +22,7 @@
       return `<option value="">Unit…</option>${list.map((u) => `<option ${u === selected ? 'selected' : ''}>${h(u)}</option>`).join('')}`;
     },
 
-    async categoryOptions(selected, placeholder = 'Category…') {
+    async categoryOptions(selected, placeholder = `${App.t('Category')}…`) {
       const cats = (await this.categories()).filter((c) => c.status === 'ACTIVE' || c.category_id === selected);
       return UI.options(cats, 'category_id', (c) => c.category_name, selected, placeholder);
     },
@@ -112,12 +114,12 @@
             <div class="col-md-3"><div class="stat-card"><div class="ic ic-amber"><i class="bi bi-hourglass-split"></i></div><div><div class="lbl">Nearest expiry</div><div class="val fs-6 mt-1">${UI.date(s.nearest_expiry)}</div><div class="sub">${s.active_batches} active batch(es)</div></div></div></div>
             <div class="col-md-3"><div class="stat-card"><div class="ic ic-gray"><i class="bi bi-info-circle"></i></div><div><div class="lbl">Status</div><div class="mt-1">${UI.flags(s.flags)}${it.status === 'INACTIVE' ? UI.badge('INACTIVE') : ''}</div><div class="sub">${h(it.category_name)}</div></div></div></div>
           </div>
-          <dl class="kv mb-3"><dt>Last purchase</dt><dd>${UI.date(s.last_purchase)}</dd><dt>Last consumption</dt><dd>${UI.date(s.last_consumption)}</dd>
+          <dl class="kv mb-3"><dt>Last purchase</dt><dd>${UI.date(s.last_purchase)}</dd><dt>${App.t('Last consumption')}</dt><dd>${UI.date(s.last_consumption)}</dd>
             <dt>Created</dt><dd>${UI.date(it.date_created)} by ${h(it.created_by)}</dd>${it.description ? `<dt>Description</dt><dd>${h(it.description)}</dd>` : ''}</dl>
           <ul class="nav nav-tabs mb-2" role="tablist">
             <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#dt-batches" type="button">Batches (${d.batches.length})</button></li>
             <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dt-purch" type="button">Purchases (${d.purchases.length})</button></li>
-            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dt-cons" type="button">Consumption (${d.consumption.length})</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dt-cons" type="button">${App.t('Consumption')} (${d.consumption.length})</button></li>
             <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dt-adj" type="button">Adjustments (${d.adjustments.length})</button></li>
             <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dt-hist" type="button">Transaction history (${d.history.length})</button></li>
           </ul>
@@ -134,7 +136,8 @@
               { l: 'Supplier', v: (r) => h(r.supplier_name) }, { l: 'Ref #', v: (r) => h(r.reference_number) }, { l: 'Batch', v: (r) => `<span class="mono">${h(r.batch_id)}</span>` }, { l: 'By', v: (r) => h(r.recorded_by) }], d.purchases, 'No purchases')}</div>
             <div class="tab-pane fade" id="dt-cons">${tbl([
               { l: 'Date', v: (r) => UI.date(r.consumption_date) }, { l: 'Txn', v: (r) => `<span class="mono">${h(r.transaction_id)}</span>` }, { l: 'Batch', v: (r) => `<span class="mono">${h(r.batch_id)}</span>` },
-              { l: 'Qty', num: true, v: (r) => UI.qty(r.quantity_used) }, { l: 'Unit cost', num: true, v: (r) => UI.money(r.unit_cost) }, { l: 'Purpose', v: (r) => h(r.purpose) }, { l: 'By', v: (r) => h(r.recorded_by) }], d.consumption, 'No consumption recorded')}</div>
+              { l: 'Qty', num: true, v: (r) => UI.qty(r.quantity_used) }, { l: 'Unit cost', num: true, v: (r) => UI.money(r.unit_cost) }, ...(App.isWarehouse() ? [{ l: 'Issued to', v: (r) => h(r.issued_to) }] : []),
+              { l: 'Purpose', v: (r) => h(r.purpose) }, { l: 'By', v: (r) => h(r.recorded_by) }], d.consumption, App.isWarehouse() ? 'Nothing issued yet' : 'No consumption recorded')}</div>
             <div class="tab-pane fade" id="dt-adj">${tbl([
               { l: 'Date', v: (r) => UI.date(r.date) }, { l: 'ID', v: (r) => `<span class="mono">${h(r.adjustment_id)}</span>` }, { l: 'Type', v: (r) => h(r.adjustment_type) },
               { l: 'Direction', v: (r) => h(r.direction) }, { l: 'Qty', num: true, v: (r) => UI.qty(r.quantity) }, { l: 'Reason', v: (r) => h(r.reason) }, { l: 'By', v: (r) => h(r.recorded_by) }], d.adjustments, 'No adjustments')}</div>
@@ -174,7 +177,7 @@
           <label class="form-label req">Item name</label><input class="form-control mb-2" name="itemName" maxlength="100" required value="${h(it.item_name)}">
           <div class="small text-warning mb-2 d-none" id="ei-sim"></div>
           <div class="row g-2">
-            <div class="col-md-6"><label class="form-label req">Category</label><select class="form-select" name="categoryId" required>${await this.categoryOptions(it.category_id)}</select></div>
+            <div class="col-md-6"><label class="form-label req">${App.t('Category')}</label><select class="form-select" name="categoryId" required>${await this.categoryOptions(it.category_id)}</select></div>
             <div class="col-md-3"><label class="form-label req">Unit</label><select class="form-select" name="unit" required ${d.unitLocked ? 'disabled' : ''}>${this.unitOptions(it.unit)}</select></div>
             <div class="col-md-3"><label class="form-label">Minimum stock</label><input class="form-control" name="minimumStock" type="number" min="0" step="0.001" value="${it.minimum_stock}"></div>
           </div>

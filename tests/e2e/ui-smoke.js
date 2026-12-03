@@ -188,6 +188,73 @@ async function run() {
   await step('wrong password rejected', `__t.set('#login-form [name=username]', 'admin'); __t.set('#login-form [name=password]', 'nope'); document.querySelector('#login-form [type=submit]').click(); await __t.waitFor('#login-err');`);
   await shot(`${String(n++).padStart(2, '0')}-login`);
   await step('sign back in', `__t.set('#login-form [name=password]', 'Admin-pass-123'); document.querySelector('#login-form [type=submit]').click(); await __t.waitFor('#app-shell .stat-card');`);
+  /* ---------------- warehouse site ---------------- */
+  await step('admin switches to warehouse', `
+    document.querySelector('#site-switch [data-site=WAREHOUSE]').click(); await __t.sleep(400); await __t.idle();
+    if (App.site !== 'WAREHOUSE' || !document.body.classList.contains('site-warehouse')) throw new Error('warehouse theme not applied');
+    if (!document.getElementById('brand-name').textContent.includes('Warehouse')) throw new Error('brand not switched: ' + document.getElementById('brand-name').textContent);
+    if (!document.querySelector('#nav').textContent.includes('Sections')) throw new Error('nav does not say Sections');
+    if ((await API.call('inventory.picker')).some((i) => i.item_name === 'Rice')) throw new Error('canteen item visible in warehouse');`);
+  await shot(`${String(n++).padStart(2, '0')}-warehouse-dashboard`);
+  await step('warehouse initial stock without prices', `
+    await App.go('initial'); await __t.idle();
+    const rows = document.querySelectorAll('#is-lines tr');
+    const fill = (tr, name, sec, unit, q) => {
+      __t.set(tr.querySelector('[data-f=itemName]'), name);
+      const cs = tr.querySelector('[data-f=categoryId]'); cs.value = [...cs.options].find((o) => o.text === sec).value; cs.dispatchEvent(new Event('change', { bubbles: true }));
+      __t.set(tr.querySelector('[data-f=unit]'), unit); __t.set(tr.querySelector('[data-f=quantity]'), q);
+    };
+    if (rows[0].querySelector('[data-f=unitPrice]').required) throw new Error('price should be optional in the warehouse');
+    fill(rows[0], 'Apron', 'Office/Canteen', 'pcs', '24');
+    fill(rows[1], 'Car Shampoo 1 Gal', 'Truck/Service', 'gallons', '3');
+    await __t.sleep(500);
+    document.querySelector('#is-form [type=submit]').click();
+    await __t.clickOk();
+    await __t.waitFor('.modal.show .bi-check-circle-fill');`);
+  await step('close result', 'await __t.closeModals();');
+  await step('warehouse stock out requires Issued to', `
+    await App.go('stockout'); await __t.idle();
+    if (!document.querySelector('.op-header h2').textContent.includes('Issue')) throw new Error('stock out not in issue wording');
+    __t.set('#so-form [name=purpose]', 'Office cleaning');
+    const tr = document.querySelector('#so-lines tr');
+    await __t.pick(tr.querySelector('[data-pick]'), 'Apron');
+    __t.set(tr.querySelector('[data-f=quantity]'), '4'); await __t.sleep(150);
+    document.querySelector('#so-form [type=submit]').click(); await __t.sleep(400);
+    if (document.querySelector('.modal.show [data-ok]')) throw new Error('submitted without Issued to');
+    if (!document.querySelector('#so-form [name=issuedTo]').classList.contains('is-invalid')) throw new Error('missing Issued to not flagged');
+    __t.set('#so-form [name=issuedTo]', 'Office');
+    document.querySelector('#so-form [type=submit]').click(); await __t.clickOk();
+    await __t.waitFor('.modal.show .bi-check-circle-fill');`);
+  await shot(`${String(n++).padStart(2, '0')}-warehouse-stockout`);
+  await step('close result', 'await __t.closeModals();');
+  await step('warehouse balances and Issued to stored', `
+    const apron = (await API.call('inventory.picker')).find((i) => i.item_name === 'Apron');
+    if (!apron || apron.available !== 20) throw new Error('expected 20 aprons, got ' + (apron && apron.available));
+    const tx = await API.call('transactions.list', { itemId: apron.item_id });
+    const rows = tx.rows || tx.items || tx;
+    if (!JSON.stringify(rows).includes('Issued to Office')) throw new Error('Issued to not recorded');`);
+  for (const p of ['inventory', 'availability', 'categories', 'monthly', 'transactions', 'reports', 'dashboard']) {
+    await step(`warehouse page ${p}`, `await App.go('${p}'); await __t.idle(); await __t.sleep(${p === 'reports' || p === 'dashboard' ? 900 : 300}); if (document.querySelector('#page .alert-danger')) throw new Error(document.querySelector('#page .alert-danger').textContent);`);
+    if (['inventory', 'categories', 'reports'].includes(p)) await shot(`${String(n++).padStart(2, '0')}-warehouse-${p}`);
+  }
+  await step('create warehouse staff user', `await API.call('users.create', { fullName: 'Wendy Warehouse', username: 'wendy', role: 'WAREHOUSE_STAFF', password: 'Wendy-pass-123' });`);
+  await step('warehouse staff signs in to the warehouse only', `
+    document.getElementById('menu-logout').click(); await __t.waitFor('#login-form');
+    __t.set('#login-form [name=username]', 'wendy'); __t.set('#login-form [name=password]', 'Wendy-pass-123');
+    document.querySelector('#login-form [type=submit]').click(); await __t.waitFor('#app-shell .stat-card'); await __t.idle();
+    if (App.site !== 'WAREHOUSE' || !document.body.classList.contains('site-warehouse')) throw new Error('warehouse staff not in warehouse theme');
+    if (!document.getElementById('site-switch').classList.contains('d-none')) throw new Error('site switcher visible to staff');
+    if ((await API.call('inventory.picker')).some((i) => i.item_name === 'Rice')) throw new Error('canteen item visible to warehouse staff');
+    let refused = false;
+    try { await API.call('inventory.picker', { site: 'CANTEEN' }); } catch (e) { refused = e.code === 'FORBIDDEN'; }
+    if (!refused) throw new Error('cross-site request was not refused');`);
+  await shot(`${String(n++).padStart(2, '0')}-warehouse-staff`);
+  await step('admin signs back in', `
+    document.getElementById('menu-logout').click(); await __t.waitFor('#login-form');
+    __t.set('#login-form [name=username]', 'admin'); __t.set('#login-form [name=password]', 'Admin-pass-123');
+    document.querySelector('#login-form [type=submit]').click(); await __t.waitFor('#app-shell .stat-card'); await __t.idle();
+    document.querySelector('#site-switch [data-site=CANTEEN]').click(); await __t.sleep(400); await __t.idle();
+    if (!document.body.classList.contains('site-canteen')) throw new Error('canteen theme not restored');`);
   await step('preload exposes only api.call', `if (Object.keys(window.api).join() !== 'call') throw new Error('unexpected API surface'); if (typeof require !== 'undefined' || typeof process !== 'undefined') throw new Error('node exposed to renderer');`);
   await step('external navigation blocked', `location.href = 'https://example.com/'; await __t.sleep(800); if (!location.href.startsWith('file:')) throw new Error('navigated away');`);
 

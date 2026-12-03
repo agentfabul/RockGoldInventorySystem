@@ -1,6 +1,6 @@
 # Canteen Stock Desktop (Offline)
 
-An offline Windows desktop application for canteen inventory management.
+An offline Windows desktop application for **canteen and warehouse** inventory management.
 It works without internet, Google accounts or cloud services. All data is stored on
 the computer in a local SQLite database, and you can back it up to a USB drive.
 
@@ -56,16 +56,35 @@ After setup:
 - If you used the Google Sheets version before, import your data as described in [section 8](#8-importing-from-the-google-sheets-version).
 
 ### Roles
-| Action | Admin | Staff |
-|---|:-:|:-:|
-| Initial Stock, Additional Stock, New Item, Stock Out | ✓ | ✓ |
-| Dashboard, inventory, availability, monthly view, transactions, reports and exports | ✓ | ✓ |
-| Register suppliers | ✓ | ✓ |
-| Edit suppliers and items; manage categories | ✓ | – |
-| Inventory adjustments; monthly closing and reopening | ✓ | – |
-| Users, settings, backup/restore, Excel import, diagnostics, audit log | ✓ | – |
+| Action | Administrator | Canteen Staff | Warehouse Staff |
+|---|:-:|:-:|:-:|
+| Which inventory | Both (switch in the sidebar) | Canteen only | Warehouse only |
+| Initial Stock, Additional Stock, New Item, Stock Out | ✓ | ✓ | ✓ |
+| Dashboard, inventory, availability, monthly view, transactions, reports and exports | ✓ | ✓ | ✓ |
+| Register suppliers | ✓ | ✓ | ✓ |
+| Edit suppliers and items; manage categories / sections | ✓ | – | – |
+| Inventory adjustments; monthly closing and reopening | ✓ | – | – |
+| Users, settings, backup/restore, Excel import, diagnostics, audit log | ✓ | – | – |
 
-Permissions are enforced in the main process, not only hidden in the screens.
+Permissions and the inventory a user may see are enforced in the main process, not only
+hidden in the screens. A staff request for the other inventory is refused and recorded in the audit log.
+
+### Canteen and Warehouse
+The app keeps two separate inventories with the same process (stock in, FIFO stock out,
+adjustments, monthly closing, reports):
+
+| | Canteen | Warehouse |
+|---|---|---|
+| Look | Forest green | Steel blue and amber, with a *Warehouse* badge on every page |
+| Grouping | Categories | **Sections** (Office/Canteen, Truck/Service by default) |
+| Unit price | Required | Optional (blank is recorded as 0) |
+| Stock Out | Purpose | **Issued to** (required) and purpose |
+| Monthly closing | Own periods | Own periods |
+
+Items, sections, purchases, balances and reports never mix between the two. Suppliers and users are shared.
+Administrators switch with the **Canteen / Warehouse** buttons at the top of the sidebar. Every
+screen, report and import then works on the selected inventory. The warehouse name shown on
+reports is set in **Settings → General**.
 
 ### Sign-in security
 - Passwords are stored as salted **scrypt** hashes.
@@ -83,7 +102,7 @@ The colours always mean the same thing:
 | Opening purchase of items not yet in the list | **Initial Stock** (multi-line) | An existing name is rejected and you are sent to Additional Stock. A similar name (plural, typo, or one name inside another) asks you to confirm. |
 | Buying more of an existing item | **Additional Stock** (multi-line) | The unit price is prefilled from the last purchase. A live preview shows *Previous + Additional = New balance*. Each line becomes its own batch. |
 | An item bought for the first time | **New Item** | Same duplicate checks as Initial Stock. |
-| Ingredients used today | **Stock Out** (multi-line) | Shows the available quantity and the remaining quantity live. Quantities above stock are refused. Stock is taken oldest batch first (FIFO). |
+| Ingredients used today / supplies issued (warehouse) | **Stock Out** (multi-line) | Shows the available quantity and the remaining quantity live. Quantities above stock are refused. Stock is taken oldest batch first (FIFO). |
 | Spoiled / expired / damaged / lost / count correction | **Adjustments** (admin), or **Inventory → ⋮ → Adjust** | A reason is required. Spoiled, Expired, Damaged and Lost can only decrease stock. |
 | "Do we have…?" | **Item Availability**, or the search box at the top (Ctrl+K) | Filter chips: Available, Low, Out, Expiring, Expired. |
 | Alerts | 🔔 bell in the top bar | Low stock, out of stock, expiring and expired items. |
@@ -178,6 +197,11 @@ What gets imported:
 The opening balances then become the beginning stock of the next month.
 Other workbooks also work if a sheet has an *Item Name* column and a *Unit* column.
 The quantity column can be named *Quantity*, *Opening Balance*, *Available* and so on.
+
+**Warehouse opening stock.** Switch to **Warehouse** first: the import always goes into the
+inventory selected in the sidebar (shown at the top of the import tab). A simple sheet works:
+*Item Name*, *Unit*, *Quantity* and optionally *Section* (or *Category*) and *Unit Cost*.
+Rows without a section go to "Unassigned"; rows without a cost are valued at 0.
 
 ## 9. Updating to a new version without losing data
 

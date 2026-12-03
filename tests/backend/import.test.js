@@ -45,7 +45,7 @@ describe('Excel import (Google Sheets version)', () => {
     fs.writeFileSync(file, sampleExport());
     const db = connection.get();
     const admin = db.prepare(`SELECT * FROM users WHERE username = 'admin'`).get();
-    const ctx = { db, user: admin };
+    const ctx = { db, user: admin, site: 'CANTEEN' }; // services are normally called through the router, which sets site
     const prev = importSvc.preview(ctx, { buffer: fs.readFileSync(file), fileName: file });
     assert.equal(prev.itemSheet, 'Item Masterlist');
     assert.equal(prev.summary.rows, 6, 'TOTAL row ignored');
@@ -98,7 +98,7 @@ describe('Excel import (Google Sheets version)', () => {
   });
 
   test('non-workbook files are rejected', () => {
-    const ctx = { db: connection.get(), user: { full_name: 'A', username: 'a' } };
+    const ctx = { db: connection.get(), user: { full_name: 'A', username: 'a' }, site: 'CANTEEN' };
     assert.throws(() => importSvc.preview(ctx, { buffer: Buffer.from('not excel'), fileName: 'x.xlsx' }), (e) => e.code === 'IMPORT_INVALID');
   });
 });

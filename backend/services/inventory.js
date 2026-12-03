@@ -11,21 +11,26 @@ const batchSvc = require('./batch');
 const settings = require('./settings');
 const audit = require('./audit');
 const category = require('./category');
+const siteSvc = require('./site');
 
-function requireItem(db, itemId) {
-  const it = db.prepare('SELECT * FROM items WHERE item_id = ?').get(String(itemId || ''));
+/**
+ * An item of the given site. Items of the other site are reported as "not found", so
+ * staff can neither read nor change the other site's stock by sending its item IDs.
+ */
+function requireItem(db, itemId, site) {
+  const it = db.prepare('SELECT * FROM items WHERE item_id = ? AND site = ?').get(String(itemId || ''), siteSvc.must(site));
   if (!it) fail('NOT_FOUND', `Item not found: ${itemId}`);
   return it;
 }
 
-function findByName(db, name) {
-  return db.prepare('SELECT * FROM items WHERE name_key = ?').get(nameKey(name));
+function findByName(db, name, site) {
+  return db.prepare('SELECT * FROM items WHERE name_key = ? AND site = ?').get(nameKey(name), siteSvc.must(site));
 }
 
 /** Items whose names are similar (but not identical) to `name`. */
-function findSimilar(db, name, excludeId) {
+function findSimilar(db, name, site, excludeId) {
   const key = nameKey(name);
-  return db.prepare('SELECT item_id, item_name, unit, status FROM items').all()
+  return db.prepare('SELECT item_id, item_name, unit, status FROM items WHERE site = ?').all(siteSvc.must(site))
     .filter((i) => i.item_id !== excludeId && nameKey(i.item_name) !== key && similarNames(i.item_name, name));
 }
 
@@ -33,10 +38,10 @@ function findSimilar(db, name, excludeId) {
 function checkName(ctx, p = {}) {
   const name = str(p.itemName, 100);
   if (!name) return { exact: null, similar: [] };
-  const exact = findByName(ctx.db, name);
+  const exact = findByName(ctx.db, name, ctx.site);
   return {
     exact: exact && exact.item_id !== p.excludeId ? { item_id: exact.item_id, item_name: exact.item_name, unit: exact.unit } : null,
-    similar: findSimilar(ctx.db, name, p.excludeId).slice(0, 10)
+    similar: findSimilar(ctx.db, name, ctx.site, p.excludeId).slice(0, 10)
   };
 }
 
@@ -69,13 +74,14 @@ function statusOf(item, bal, batches, todayStr, warnDays) {
   };
 }
 
-/** Builds full item rows (balances, value, status, last activity, selected-month figures). */
+/** Builds full item rows (balances, value, status, last activity, selected-month figures) for one site. */
 function buildRows(db, opts = {}) {
+  const site = siteSvc.must(opts.site);
   const t = today();
   const warnDays = settings.getNum(db, 'EXPIRY_WARNING_DAYS');
   const items = db.prepare(`SELECT i.*, c.category_name FROM items i LEFT JOIN categories c ON c.category_id = i.category_id
-                            ${opts.itemId ? 'WHERE i.item_id = ?' : ''} ORDER BY i.item_name COLLATE NOCASE`)
-    .all(...(opts.itemId ? [opts.itemId] : []));
+                            WHERE i.site = ? ${opts.itemId ? 'AND i.item_id = ?' : ''} ORDER BY i.item_name COLLATE NOCASE`)
+    .all(site, ...(opts.itemId ? [opts.itemId] : []));
   const batches = {};
   for (const b of db.prepare('SELECT * FROM batches WHERE remaining_quantity > 0').all()) (batches[b.item_id] = batches[b.item_id] || []).push(b);
   const lastIn = {};
@@ -86,7 +92,7 @@ function buildRows(db, opts = {}) {
   for (const r of db.prepare(`SELECT item_id, unit_price FROM batches b1 WHERE unit_price > 0 AND batch_id = (
         SELECT batch_id FROM batches b2 WHERE b2.item_id = b1.item_id AND b2.unit_price > 0
         ORDER BY (b2.source = 'PURCHASE') DESC, b2.purchase_date DESC, b2.batch_id DESC LIMIT 1)`).all()) lastPrice[r.item_id] = r.unit_price;
-  const period = opts.range ? ledger.computePeriod(db, opts.range.start, opts.range.end) : {};
+  const period = opts.range ? ledger.computePeriod(db, opts.range.start, opts.range.end, site) : {};
   return items.map((it) => {
     const bs = batches[it.item_id] || [];
     const bal = r3(bs.reduce((a, b) => a + b.remaining_quantity, 0));
@@ -111,7 +117,7 @@ function buildRows(db, opts = {}) {
 function list(ctx, p = {}) {
   const t = today();
   const range = monthRange(p.month || Number(t.slice(5, 7)), p.year || Number(t.slice(0, 4)));
-  let rows = buildRows(ctx.db, { range });
+  let rows = buildRows(ctx.db, { site: ctx.site, range });
   if (p.activeOnly) rows = rows.filter((r) => r.item_status === 'ACTIVE');
   return { month: range.month, year: range.year, label: range.label, today: t, items: rows };
 }
@@ -121,7 +127,7 @@ function picker(ctx, p = {}) {
   const db = ctx.db;
   const onDate = p.date && isValidDate(p.date) ? p.date : today();
   const excludeExpired = settings.getBool(db, 'BLOCK_EXPIRED_CONSUMPTION');
-  return buildRows(db).filter((r) => p.includeInactive || r.item_status === 'ACTIVE').map((r) => {
+  return buildRows(db, { site: ctx.site }).filter((r) => p.includeInactive || r.item_status === 'ACTIVE').map((r) => {
     const usable = batchSvc.sumRemaining(batchSvc.eligible(db, r.item_id, onDate, { excludeExpired }));
     return {
       item_id: r.item_id, item_name: r.item_name, unit: r.unit, category_name: r.category_name,
@@ -134,8 +140,8 @@ function picker(ctx, p = {}) {
 /** Full item detail: batches, purchases, consumption, adjustments, ledger. */
 function details(ctx, p = {}) {
   const db = ctx.db;
-  const it = requireItem(db, p.itemId);
-  const row = buildRows(db, { itemId: it.item_id })[0];
+  const it = requireItem(db, p.itemId, ctx.site);
+  const row = buildRows(db, { site: ctx.site, itemId: it.item_id })[0];
   const t = today();
   const batches = batchSvc.listForItem(db, it.item_id).map((b) => Object.assign(b, {
     expiry_state: !b.expiration_date ? '' : b.expiration_date < t ? 'EXPIRED'
@@ -156,11 +162,11 @@ function details(ctx, p = {}) {
 /** Admin: edit item master data. Unit is locked once transactions exist. */
 function update(ctx, p = {}) {
   const db = ctx.db;
-  const it = requireItem(db, p.itemId);
+  const it = requireItem(db, p.itemId, ctx.site);
   const name = str(p.itemName, 100, { label: 'Item name', required: true });
-  const dup = findByName(db, name);
+  const dup = findByName(db, name, ctx.site);
   if (dup && dup.item_id !== it.item_id) fail('DUPLICATE_ITEM', `Another item named "${dup.item_name}" already exists (${dup.item_id}).`);
-  category.requireCategory(db, p.categoryId, { activeOnly: p.categoryId !== it.category_id });
+  category.requireCategory(db, p.categoryId, ctx.site, { activeOnly: p.categoryId !== it.category_id });
   const unit = str(p.unit, 20, { label: 'Unit', required: true });
   if (unit !== it.unit && db.prepare('SELECT 1 FROM transactions WHERE item_id = ? LIMIT 1').get(it.item_id)) {
     fail('UNIT_LOCKED', 'The unit cannot be changed after transactions have been recorded for this item.');
@@ -178,14 +184,14 @@ function update(ctx, p = {}) {
   if (it.status !== status) changes.push(`status ${it.status} → ${status}`);
   if (it.description !== description) changes.push('description changed');
   audit.log(db, ctx.user, 'UPDATE_ITEM', 'ITEMS', it.item_id, changes.join('; ') || 'No changes');
-  return requireItem(db, it.item_id);
+  return requireItem(db, it.item_id, ctx.site);
 }
 
 /** Availability search: name, ID or category + status filter. */
 function availability(ctx, p = {}) {
   const q = str(p.search, 100).toLowerCase();
   const filter = p.filter || 'ALL';
-  let rows = buildRows(ctx.db).filter((r) => r.item_status === 'ACTIVE' || p.includeInactive);
+  let rows = buildRows(ctx.db, { site: ctx.site }).filter((r) => r.item_status === 'ACTIVE' || p.includeInactive);
   if (q) {
     rows = rows.filter((r) => r.item_name.toLowerCase().includes(q) || r.item_id.toLowerCase().includes(q)
       || r.category_name.toLowerCase().includes(q));
@@ -201,7 +207,7 @@ function availability(ctx, p = {}) {
 
 /** Notification bell: low stock, out of stock, expiring and expired. */
 function notifications(ctx) {
-  const rows = buildRows(ctx.db).filter((r) => r.item_status === 'ACTIVE');
+  const rows = buildRows(ctx.db, { site: ctx.site }).filter((r) => r.item_status === 'ACTIVE');
   const pick = (flag) => rows.filter((r) => r.flags.includes(flag))
     .map((r) => ({ item_id: r.item_id, item_name: r.item_name, unit: r.unit, available: r.available, minimum_stock: r.minimum_stock,
       nearest_expiry: r.nearest_expiry, days_to_expiry: r.days_to_expiry, expired_qty: r.expired_qty, expiring_qty: r.expiring_qty }));
@@ -213,8 +219,8 @@ function notifications(ctx) {
 /** Ledger browser with filters and paging. */
 function transactions(ctx, p = {}) {
   const db = ctx.db;
-  const where = [];
-  const args = {};
+  const where = ['t.item_id IN (SELECT item_id FROM items WHERE site = @site)'];
+  const args = { site: siteSvc.must(ctx.site) };
   if (p.month && p.year) {
     const r = monthRange(p.month, p.year);
     where.push('t.date BETWEEN @start AND @end'); args.start = r.start; args.end = r.end;
@@ -234,7 +240,7 @@ function transactions(ctx, p = {}) {
     where.push('(t.transaction_id LIKE @q OR t.item_name LIKE @q OR t.item_id LIKE @q OR t.reference_number LIKE @q OR t.recorded_by LIKE @q OR t.remarks LIKE @q OR t.batch_ids LIKE @q)');
     args.q = `%${q}%`;
   }
-  const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const w = `WHERE ${where.join(' AND ')}`;
   const sortCols = { date: 't.date', transaction_id: 't.transaction_id', item_name: 't.item_name', transaction_type: 't.transaction_type', quantity: 't.quantity', amount: 't.amount' };
   const sort = sortCols[p.sort] || 't.date';
   const dir = p.dir === 'asc' ? 'ASC' : 'DESC';

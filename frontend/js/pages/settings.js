@@ -3,6 +3,8 @@
 (function () {
   const { h } = UI;
 
+  const ROLE_CLASS = { ADMIN: 's-closed', STAFF: 's-open', WAREHOUSE_STAFF: 's-wh' };
+
   const TABS = [
     ['general', 'General', 'sliders2', false],
     ['users', 'Users & Roles', 'people', true],
@@ -20,7 +22,8 @@
     const dis = admin ? '' : 'disabled';
     el.innerHTML = `<form id="set-form" novalidate style="max-width:820px">
       <div class="row g-3">
-        <div class="col-md-8"><label class="form-label req">Canteen name</label><input class="form-control" name="CANTEEN_NAME" maxlength="100" required value="${h(s.CANTEEN_NAME)}" ${dis}></div>
+        <div class="col-md-4"><label class="form-label req" for="s-cn">Canteen name</label><input class="form-control" id="s-cn" name="CANTEEN_NAME" maxlength="100" required value="${h(s.CANTEEN_NAME)}" ${dis}></div>
+        <div class="col-md-4"><label class="form-label req" for="s-wn">Warehouse name</label><input class="form-control" id="s-wn" name="WAREHOUSE_NAME" maxlength="100" required value="${h(s.WAREHOUSE_NAME)}" ${dis}></div>
         <div class="col-md-4"><label class="form-label req">Currency symbol</label><input class="form-control" name="CURRENCY_SYMBOL" maxlength="5" required value="${h(s.CURRENCY_SYMBOL)}" ${dis}></div>
         <div class="col-md-4"><label class="form-label">Expiring-soon warning (days)</label><input type="number" class="form-control" name="EXPIRY_WARNING_DAYS" min="1" max="365" value="${h(s.EXPIRY_WARNING_DAYS)}" ${dis}></div>
         <div class="col-md-4"><label class="form-label">Report expiry notice (days)</label><input type="number" class="form-control" name="EXPIRY_NOTICE_DAYS" min="1" max="365" value="${h(s.EXPIRY_NOTICE_DAYS)}" ${dis}></div>
@@ -54,13 +57,13 @@
   /* ------------------------------------------------------------ users */
   async function users(el) {
     const list = await API.call('users.list');
-    el.innerHTML = `<div class="d-flex justify-content-between align-items-center mb-2"><div class="small-muted">Administrators can do everything. Staff can record stock in/out, register suppliers and view or export reports.</div>
+    el.innerHTML = `<div class="d-flex justify-content-between align-items-center mb-2"><div class="small-muted">Administrators can do everything in both the canteen and the warehouse. Canteen Staff and Warehouse Staff can record stock in/out, register suppliers and view or export reports for their own site only.</div>
       <button class="btn btn-primary btn-sm" id="u-add"><i class="bi bi-person-plus me-1"></i>Add user</button></div><div id="u-table" class="panel"></div>`;
     UI.dataTable(el.querySelector('#u-table'), [
       { key: 'user_id', label: 'ID', render: (r) => `<span class="mono">${h(r.user_id)}</span>` },
       { key: 'full_name', label: 'Name', render: (r) => `<span class="fw-600">${h(r.full_name)}</span>${r.user_id === App.user.user_id ? ' <span class="small text-muted">(you)</span>' : ''}` },
       { key: 'username', label: 'Username' },
-      { key: 'role', label: 'Role', render: (r) => UI.badge(r.role) },
+      { key: 'role', label: 'Role', render: (r) => `<span class="sbadge ${ROLE_CLASS[r.role] || 's-inactive'}">${h(App.roleLabel(r.role))}</span>` },
       { key: 'status', label: 'Status', render: (r) => `${UI.badge(r.status)}${r.locked ? ` ${UI.badge('LOCKED')}` : ''}` },
       { key: 'last_login', label: 'Last login', render: (r) => h(r.last_login || '—') },
       { key: 'date_created', label: 'Created', render: (r) => h((r.date_created || '').slice(0, 10)) },
@@ -81,7 +84,7 @@
         body: `<form id="uf" novalidate><div class="row g-2">
           <div class="col-12"><label class="form-label req">Full name</label><input class="form-control" name="fullName" maxlength="100" required value="${h(u ? u.full_name : '')}"></div>
           <div class="col-12"><label class="form-label req">Username or email</label><input class="form-control" name="username" maxlength="80" required value="${h(u ? u.username : '')}"></div>
-          <div class="col-md-6"><label class="form-label req">Role</label><select class="form-select" name="role"><option value="STAFF" ${u && u.role === 'STAFF' ? 'selected' : ''}>Staff</option><option value="ADMIN" ${u && u.role === 'ADMIN' ? 'selected' : ''}>Administrator</option></select></div>
+          <div class="col-md-6"><label class="form-label req">Role</label><select class="form-select" name="role">${['STAFF', 'WAREHOUSE_STAFF', 'ADMIN'].map((r) => `<option value="${r}" ${u && u.role === r ? 'selected' : ''}>${h(App.roleLabel(r))}</option>`).join('')}</select></div>
           ${u ? `<div class="col-md-6"><label class="form-label">Status</label><select class="form-select" name="status"><option value="ACTIVE" ${u.status === 'ACTIVE' ? 'selected' : ''}>Active</option><option value="INACTIVE" ${u.status === 'INACTIVE' ? 'selected' : ''}>Deactivated</option></select></div>`
             : '<div class="col-md-6"><label class="form-label req">Initial password</label><input type="password" class="form-control" name="password" required maxlength="128"><div class="form-text">8+ characters, a letter and a number.</div></div>'}
           </div><button type="submit" class="d-none"></button></form>`,
@@ -188,6 +191,9 @@
     const d = new Date(); d.setDate(0);
     const lastMonthEnd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     el.innerHTML = `<div class="panel mb-3"><div class="panel-b">
+      <div class="alert ${App.isWarehouse() ? 'alert-warning' : 'alert-info'} small py-2"><i class="bi bi-${App.siteUi().icon} me-1"></i>Items will be imported into the <strong>${h(App.siteName())}</strong> inventory. Use the site switcher at the top to import into the other site.</div>
+      ${App.isWarehouse() ? `<h6 class="fw-bold">Import warehouse opening stock</h6>
+      <p class="small mb-2">Use a sheet with the columns <strong>Item Name</strong>, <strong>Unit</strong>, <strong>Quantity</strong> and optionally <strong>Section</strong> (e.g. Office/Canteen, Truck/Service) and <strong>Unit Cost</strong>. Rows without a cost are imported with a zero value.</p>` : ''}
       <h6 class="fw-bold">Import from the Canteen Stock Excel export (Google Sheets version)</h6>
       <ol class="small mb-3"><li>In the Google Sheets app open <strong>Reports</strong> and click <strong>Export Excel</strong> for the last month you used it.</li>
         <li>Copy the <code>.xlsx</code> file to this computer and choose it below. The <em>Item Masterlist</em> sheet supplies items and opening balances; <em>Supplier Directory</em> supplies suppliers.</li>
@@ -208,7 +214,7 @@
           <div class="col-md-2"><div class="stat-card"><div><div class="lbl">Errors</div><div class="val ${s.errors ? 'text-danger' : ''}">${s.errors}</div></div></div></div>
           <div class="col-md-2"><div class="stat-card"><div><div class="lbl">Opening value</div><div class="val fs-6">${UI.money(s.openingValue)}</div></div></div></div>
           <div class="col-md-2"><div class="stat-card"><div><div class="lbl">Suppliers</div><div class="val">${s.suppliersToImport}</div><div class="sub">${s.suppliersSkipped} skipped</div></div></div></div></div>
-          ${s.newCategories.length ? `<div class="alert alert-info small py-2">New categories will be created: ${s.newCategories.map(h).join(', ')}</div>` : ''}
+          ${s.newCategories.length ? `<div class="alert alert-info small py-2">New ${App.t('categories')} will be created: ${s.newCategories.map(h).join(', ')}</div>` : ''}
           ${s.errors ? '<div class="alert alert-warning small py-2">Rows with errors will not be imported. Fix them in the file and choose it again, or continue without them.</div>' : ''}
           <div id="im-table" class="border rounded mb-3"></div>
           <div class="row g-2 align-items-end">
@@ -221,7 +227,7 @@
       UI.dataTable(box.querySelector('#im-table'), [
         { key: 'row', label: 'Row', num: true },
         { key: 'action', label: 'Action', render: (r) => (r.action === 'IMPORT' ? '<span class="sbadge s-instock">IMPORT</span>' : r.action === 'SKIP' ? '<span class="sbadge s-inactive">SKIP</span>' : '<span class="sbadge s-out">ERROR</span>') },
-        { key: 'item_name', label: 'Item' }, { key: 'category', label: 'Category' }, { key: 'unit', label: 'Unit' },
+        { key: 'item_name', label: 'Item' }, { key: 'category', label: App.t('Category') }, { key: 'unit', label: 'Unit' },
         { key: 'quantity', label: 'Opening qty', num: true, render: (r) => UI.qty(r.quantity) },
         { key: 'unit_price', label: 'Unit price', num: true, render: (r) => UI.money(r.unit_price) },
         { key: 'minimum', label: 'Min', num: true, render: (r) => UI.qty(r.minimum) },
@@ -287,9 +293,9 @@
   async function about(el) {
     const i = await API.call('app.info');
     el.innerHTML = `<div class="panel" style="max-width:820px"><div class="panel-b">
-      <div class="d-flex align-items-center gap-3 mb-3"><div class="logo-mark"><i class="bi bi-box-seam"></i></div><div><div class="fs-5 fw-bold">Canteen Stock Desktop</div><div class="small-muted">Offline canteen inventory management</div></div></div>
+      <div class="d-flex align-items-center gap-3 mb-3"><div class="logo-mark"><i class="bi bi-box-seam"></i></div><div><div class="fs-5 fw-bold">Canteen Stock Desktop</div><div class="small-muted">Offline canteen and warehouse inventory management</div></div></div>
       <dl class="kv"><dt>Version</dt><dd>${h(i.version)}</dd><dt>Database schema</dt><dd>v${h(i.schemaVersion)}</dd><dt>Electron</dt><dd>${h(i.electron)}</dd><dt>System</dt><dd>${h(i.platform)}</dd>
-      <dt>Database</dt><dd class="mono">${h(i.dbPath)}</dd><dt>Backups</dt><dd class="mono">${h(i.backupsDir)}</dd><dt>Signed in as</dt><dd>${h(App.user.full_name)} (${h(App.user.role)})</dd></dl>
+      <dt>Database</dt><dd class="mono">${h(i.dbPath)}</dd><dt>Backups</dt><dd class="mono">${h(i.backupsDir)}</dd><dt>Signed in as</dt><dd>${h(App.user.full_name)} (${h(App.roleLabel(App.user.role))})</dd></dl>
       <div class="alert alert-light border small mt-3 mb-0"><i class="bi bi-wifi-off me-1"></i>This application makes no network connections. All data is stored on this computer. Keep regular backups on a USB drive.</div>
     </div></div>`;
   }

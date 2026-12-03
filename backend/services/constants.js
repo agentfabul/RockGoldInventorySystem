@@ -19,7 +19,15 @@ const STOCK_TYPE = { INITIAL: 'INITIAL', ADDITIONAL: 'ADDITIONAL', NEW_ITEM: 'NE
 const ADJUSTMENT_TYPES = ['Spoiled', 'Expired', 'Damaged', 'Lost', 'Physical Count Correction', 'Other'];
 const DECREASE_ONLY_TYPES = ['Spoiled', 'Expired', 'Damaged', 'Lost'];
 
-const ROLES = { ADMIN: 'ADMIN', STAFF: 'STAFF' };
+/** STAFF = canteen staff, WAREHOUSE_STAFF = warehouse staff, ADMIN = both sites. */
+const ROLES = { ADMIN: 'ADMIN', STAFF: 'STAFF', WAREHOUSE_STAFF: 'WAREHOUSE_STAFF' };
+const ROLE_LABELS = { ADMIN: 'Administrator', STAFF: 'Canteen Staff', WAREHOUSE_STAFF: 'Warehouse Staff' };
+
+/** Inventory sites. Every item belongs to exactly one site. */
+const SITES = { CANTEEN: 'CANTEEN', WAREHOUSE: 'WAREHOUSE' };
+const SITE_LIST = Object.values(SITES);
+/** Staff roles are locked to one site; administrators choose. */
+const ROLE_SITE = { STAFF: SITES.CANTEEN, WAREHOUSE_STAFF: SITES.WAREHOUSE };
 
 const DEFAULT_CATEGORIES = [
   'Rice and Grains', 'Meat and Poultry', 'Seafood', 'Vegetables', 'Fruits', 'Dairy and Eggs',
@@ -27,14 +35,18 @@ const DEFAULT_CATEGORIES = [
   'Baking Ingredients', 'Packaging Materials', 'Cleaning Supplies', 'Other Supplies'
 ];
 
+/** Warehouse categories are called "sections" in the warehouse screens. */
+const WAREHOUSE_DEFAULT_CATEGORIES = ['Office/Canteen', 'Truck/Service'];
+
 const DEFAULT_UNITS = ['kg', 'g', 'L', 'mL', 'pcs', 'packs', 'boxes', 'cans', 'bottles', 'sacks', 'trays',
-  'dozens', 'bundles', 'rolls', 'gallons', 'bars', 'sachets', 'jars'];
+  'dozens', 'bundles', 'rolls', 'gallons', 'bars', 'sachets', 'jars', 'sets', 'pairs', 'units'];
 
 const DEFAULT_SUPPLIER = 'General Market (Walk-in)';
 
 /** Editable settings: key -> [default, type, description]. */
 const DEFAULT_SETTINGS = {
   CANTEEN_NAME: ['Canteen', 'text', 'Canteen name shown on reports and the title bar'],
+  WAREHOUSE_NAME: ['Warehouse', 'text', 'Warehouse name shown on warehouse reports and screens'],
   CURRENCY_SYMBOL: ['₱', 'text', 'Currency symbol'],
   EXPIRY_WARNING_DAYS: ['7', 'int', 'Days before expiry to flag EXPIRING SOON'],
   EXPIRY_NOTICE_DAYS: ['30', 'int', 'Days before expiry to include in report expiration summaries'],
@@ -49,6 +61,7 @@ const DEFAULT_SETTINGS = {
 const LOCKOUT = { MAX_ATTEMPTS: 5, MINUTES: 15 };
 
 module.exports = {
-  TXN, TXN_TYPES, IN_TYPES, OUT_TYPES, STOCK_TYPE, ADJUSTMENT_TYPES, DECREASE_ONLY_TYPES, ROLES,
+  TXN, TXN_TYPES, IN_TYPES, OUT_TYPES, STOCK_TYPE, ADJUSTMENT_TYPES, DECREASE_ONLY_TYPES, ROLES, ROLE_LABELS,
+  SITES, SITE_LIST, ROLE_SITE, WAREHOUSE_DEFAULT_CATEGORIES,
   DEFAULT_CATEGORIES, DEFAULT_UNITS, DEFAULT_SUPPLIER, DEFAULT_SETTINGS, LOCKOUT
 };

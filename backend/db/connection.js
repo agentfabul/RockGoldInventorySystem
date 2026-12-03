@@ -29,10 +29,21 @@ function migrate(conn) {
   const from = currentVersion(conn);
   for (const m of migrations) {
     if (m.version <= from) continue;
-    conn.transaction(() => {
-      m.up(conn);
-      conn.prepare('INSERT INTO schema_version(version) VALUES (?)').run(m.version);
-    })();
+    // Table rebuilds need foreign keys off (SQLite ignores this pragma inside a transaction,
+    // so it is switched before). References are verified before the migration commits.
+    if (m.foreignKeysOff) conn.pragma('foreign_keys = OFF');
+    try {
+      conn.transaction(() => {
+        m.up(conn);
+        if (m.foreignKeysOff) {
+          const bad = conn.pragma('foreign_key_check');
+          if (bad.length) throw new Error(`Migration ${m.version} broke ${bad.length} foreign key reference(s); nothing was changed.`);
+        }
+        conn.prepare('INSERT INTO schema_version(version) VALUES (?)').run(m.version);
+      })();
+    } finally {
+      if (m.foreignKeysOff) conn.pragma('foreign_keys = ON');
+    }
   }
   return currentVersion(conn);
 }

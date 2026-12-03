@@ -15,7 +15,7 @@
       <div class="qty">${UI.qty(r.available)} <small>${h(r.unit)}</small></div>
       <div class="stock-bar" title="Relative to 3× minimum stock"><span style="width:${pct}%;background:${color}"></span></div>
       <dl class="mt-1"><dt>Minimum stock</dt><dd>${UI.qty(r.minimum_stock)} ${h(r.unit)}</dd>
-        <dt>Last purchase</dt><dd>${UI.date(r.last_purchase)}</dd><dt>Last consumption</dt><dd>${UI.date(r.last_consumption)}</dd>
+        <dt>Last purchase</dt><dd>${UI.date(r.last_purchase)}</dd><dt>${App.t('Last consumption')}</dt><dd>${UI.date(r.last_consumption)}</dd>
         <dt>Nearest expiry</dt><dd>${r.nearest_expiry ? `${UI.date(r.nearest_expiry)}${r.days_to_expiry !== null ? ` <span class="${r.days_to_expiry < 0 ? 'text-danger' : r.days_to_expiry <= 7 ? 'text-warning-emphasis' : 'text-muted'}">(${r.days_to_expiry < 0 ? `${-r.days_to_expiry} d ago` : `${r.days_to_expiry} d`})</span>` : ''}` : '<span class="text-muted">—</span>'}</dd></dl>
     </div></div>`;
   }
@@ -43,7 +43,7 @@
       el.innerHTML = `
         <div class="panel mb-3"><div class="panel-b">
           <div class="d-flex gap-3 align-items-center flex-wrap">
-            <div class="global-search flex-grow-1" style="max-width:520px"><i class="bi bi-search"></i><input type="search" class="form-control" id="av-q" placeholder="Search by item name, item ID or category" value="${h(state.q)}" style="width:100%"></div>
+            <div class="global-search flex-grow-1" style="max-width:520px"><i class="bi bi-search"></i><input type="search" class="form-control" id="av-q" placeholder="Search by item name, item ID or ${App.t('category')}" value="${h(state.q)}" style="width:100%"></div>
             <div class="chip-group" id="av-chips"></div>
           </div></div></div>
         <div class="row g-3" id="av-grid"></div>`;

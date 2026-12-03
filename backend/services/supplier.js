@@ -1,14 +1,16 @@
 'use strict';
 const { fail, str, email, nextId, nowStamp } = require('./util');
 const audit = require('./audit');
+const siteSvc = require('./site');
 
+/** Shared supplier directory; purchase figures are for the current site only. */
 function list(ctx, p = {}) {
   const rows = ctx.db.prepare(`
     SELECT s.*,
-      (SELECT COUNT(*) FROM purchases p WHERE p.supplier_id = s.supplier_id) AS purchase_count,
-      (SELECT COALESCE(SUM(total_amount), 0) FROM purchases p WHERE p.supplier_id = s.supplier_id) AS total_purchases,
-      (SELECT MAX(purchase_date) FROM purchases p WHERE p.supplier_id = s.supplier_id) AS last_purchase
-    FROM suppliers s ORDER BY s.supplier_name COLLATE NOCASE`).all();
+      (SELECT COUNT(*) FROM purchases p WHERE p.supplier_id = s.supplier_id AND p.site = @site) AS purchase_count,
+      (SELECT COALESCE(SUM(total_amount), 0) FROM purchases p WHERE p.supplier_id = s.supplier_id AND p.site = @site) AS total_purchases,
+      (SELECT MAX(purchase_date) FROM purchases p WHERE p.supplier_id = s.supplier_id AND p.site = @site) AS last_purchase
+    FROM suppliers s ORDER BY s.supplier_name COLLATE NOCASE`).all({ site: siteSvc.must(ctx.site) });
   return p.activeOnly ? rows.filter((r) => r.status === 'ACTIVE') : rows;
 }
 
@@ -57,17 +59,18 @@ function update(ctx, p = {}) {
   return requireSupplier(db, s.supplier_id);
 }
 
-/** Supplier detail with purchase history. */
+/** Supplier detail with purchase history. The supplier directory is shared; purchase history is per site. */
 function details(ctx, p = {}) {
   const db = ctx.db;
+  const site = siteSvc.must(ctx.site);
   const s = requireSupplier(db, p.supplierId);
   const purchases = db.prepare(`
     SELECT p.*, (SELECT COUNT(*) FROM purchase_details d WHERE d.purchase_id = p.purchase_id) AS line_count
-    FROM purchases p WHERE p.supplier_id = ? ORDER BY p.purchase_date DESC, p.purchase_id DESC`).all(s.supplier_id);
+    FROM purchases p WHERE p.supplier_id = ? AND p.site = ? ORDER BY p.purchase_date DESC, p.purchase_id DESC`).all(s.supplier_id, site);
   const lines = db.prepare(`
     SELECT d.*, i.item_name, p.purchase_date FROM purchase_details d
     JOIN purchases p ON p.purchase_id = d.purchase_id JOIN items i ON i.item_id = d.item_id
-    WHERE p.supplier_id = ? ORDER BY p.purchase_date DESC, d.purchase_detail_id DESC LIMIT 500`).all(s.supplier_id);
+    WHERE p.supplier_id = ? AND p.site = ? ORDER BY p.purchase_date DESC, d.purchase_detail_id DESC LIMIT 500`).all(s.supplier_id, site);
   const total = purchases.reduce((a, r) => a + r.total_amount, 0);
   return { supplier: s, purchases, lines, totals: { count: purchases.length, amount: Math.round(total * 100) / 100 } };
 }

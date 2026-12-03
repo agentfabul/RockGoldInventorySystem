@@ -17,7 +17,7 @@
       <div class="auth-brand">
         <div class="logo-mark"><i class="bi bi-box-seam"></i></div>
         <div>
-          <div class="auth-title">Canteen Stock</div>
+          <div class="auth-title">Canteen &amp; Warehouse Stock</div>
           <div class="auth-sub" id="auth-canteen">Offline inventory management</div>
         </div>
       </div>
@@ -30,11 +30,15 @@
   <div id="app-shell" class="app-shell d-none">
     <aside class="sidebar" id="sidebar" aria-label="Main navigation">
       <div class="sidebar-brand">
-        <div class="logo-mark sm"><i class="bi bi-box-seam"></i></div>
+        <div class="logo-mark sm"><i class="bi bi-box-seam" id="brand-icon"></i></div>
         <div class="brand-text">
-          <div class="brand-name">Canteen Stock</div>
+          <div class="brand-name" id="brand-name">Canteen Stock</div>
           <div class="brand-sub" id="brand-canteen"></div>
         </div>
+      </div>
+      <div class="site-switch d-none" id="site-switch" role="group" aria-label="Inventory site">
+        <button type="button" data-site="CANTEEN" aria-pressed="false"><i class="bi bi-cup-hot"></i><span>Canteen</span></button>
+        <button type="button" data-site="WAREHOUSE" aria-pressed="false"><i class="bi bi-buildings"></i><span>Warehouse</span></button>
       </div>
       <nav id="nav" class="nav-list"></nav>
       <div class="sidebar-foot" id="sidebar-foot"></div>

@@ -35,6 +35,24 @@ backend/db/connection.js             canteen.db  (%APPDATA%\Canteen Stock\data\)
 
 Every response has the shape `{ ok: true, data }` or `{ ok: false, error: { code, message } }`.
 
+## Canteen and Warehouse (sites)
+
+Both inventories live in the same database (see [ADR 0002](adr/0002-canteen-and-warehouse-sites.md)).
+
+- `frontend/js/api.js` adds `site` (from `App.site`) to every call.
+- `backend/api/router.js` turns it into `ctx.site` with `backend/services/site.js` `forUser()`:
+  staff are locked to their role's site, admins choose. A staff request for the other site → `FORBIDDEN` + audit entry.
+- Services call `site.must(ctx.site)` and filter: `items.site`, `categories.site`, `purchases.site`,
+  `monthly_periods.site`; everything else joins through `item_id IN (SELECT item_id FROM items WHERE site = ?)`.
+- Warehouse-only rules: optional unit price (`purchase.unitPrice`), required *Issued to* (`stockOut.js`, column `stock_out.issued_to`).
+- UI: `App.isWarehouse()`, `App.t()` (wording), `App.applySiteTheme()` → `body.site-warehouse` tokens at the end of `app.css`.
+
+| Symptom | Start in |
+|---|---|
+| Item or figure from the other inventory shows up | The service's query is missing the site filter. `tests/backend/sites.test.js` has isolation tests to copy. |
+| "Your account can only access the canteen/warehouse." | `backend/services/site.js` `forUser()`; the user's role |
+| Wrong colours or wording in the warehouse | `body.site-warehouse` in `frontend/css/app.css`; `WAREHOUSE_TERMS` in `frontend/js/app.js` |
+
 ## Where to look when something breaks
 
 **Step 1. Which layer?**

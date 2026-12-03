@@ -6,6 +6,7 @@
 const { TXN, IN_TYPES, OUT_TYPES } = require('./constants');
 const { fail, r2, r3, nextId, nowStamp, date, monthRange } = require('./util');
 const settings = require('./settings');
+const siteSvc = require('./site');
 
 const SIGNED = `(CASE WHEN transaction_type IN ('${IN_TYPES.join("','")}') THEN quantity
                       WHEN transaction_type IN ('${OUT_TYPES.join("','")}') THEN -quantity ELSE 0 END)`;
@@ -33,26 +34,26 @@ function write(db, ctx, t) {
 }
 
 /** Latest CLOSED period (or null). */
-function latestClosed(db) {
-  const p = db.prepare(`SELECT * FROM monthly_periods WHERE status = 'CLOSED'
-                        ORDER BY year DESC, month DESC LIMIT 1`).get();
+function latestClosed(db, site) {
+  const p = db.prepare(`SELECT * FROM monthly_periods WHERE status = 'CLOSED' AND site = ?
+                        ORDER BY year DESC, month DESC LIMIT 1`).get(siteSvc.must(site));
   if (!p) return null;
   return Object.assign(p, monthRange(p.month, p.year));
 }
 
-/** Throws if the date falls in (or before) the latest closed month. */
-function assertOpenDate(db, d) {
-  const lc = latestClosed(db);
+/** Throws if the date falls in (or before) the site's latest closed month. Each site closes independently. */
+function assertOpenDate(db, d, site) {
+  const lc = latestClosed(db, site);
   if (lc && d <= lc.end) {
     fail('PERIOD_CLOSED', `${lc.label} is closed. Transactions dated on or before ${lc.end} cannot be recorded. An administrator can reopen the month if a correction is required.`);
   }
 }
 
 /** Validates a transaction date: valid, not in the future (configurable) and in an open period. */
-function txnDate(db, v, label = 'Date') {
+function txnDate(db, v, label, site) {
   const allowFuture = settings.getBool(db, 'ALLOW_FUTURE_DATES');
-  const d = date(v, label, { noFuture: !allowFuture });
-  assertOpenDate(db, d);
+  const d = date(v, label || 'Date', { noFuture: !allowFuture });
+  assertOpenDate(db, d, site);
   return d;
 }
 
@@ -64,8 +65,9 @@ function emptyFigures() {
  * Per-item movement figures for [start, end] computed from the ledger.
  * Beginning = net of all movements dated before start.
  * Initial = INITIAL STOCK + NEW ITEM REGISTRATION (a classification, counted once).
+ * Only items of `site` are included.
  */
-function computePeriod(db, start, end, itemId) {
+function computePeriod(db, start, end, site, itemId) {
   const rows = db.prepare(`
     SELECT item_id,
       SUM(CASE WHEN date < @start THEN ${SIGNED} ELSE 0 END) AS beginning,
@@ -77,8 +79,8 @@ function computePeriod(db, start, end, itemId) {
       SUM(CASE WHEN date >= @start AND transaction_type IN ('${TXN.INITIAL}','${TXN.NEW_ITEM}','${TXN.ADDITIONAL}') THEN amount ELSE 0 END) AS purchaseCost,
       SUM(CASE WHEN date >= @start AND transaction_type = '${TXN.STOCK_OUT}' THEN amount ELSE 0 END) AS consumptionCost
     FROM transactions
-    WHERE date <= @end ${itemId ? 'AND item_id = @itemId' : ''}
-    GROUP BY item_id`).all({ start, end, itemId });
+    WHERE date <= @end AND item_id IN (SELECT item_id FROM items WHERE site = @site) ${itemId ? 'AND item_id = @itemId' : ''}
+    GROUP BY item_id`).all({ start, end, itemId, site: siteSvc.must(site) });
   const map = {};
   for (const r of rows) {
     const f = {

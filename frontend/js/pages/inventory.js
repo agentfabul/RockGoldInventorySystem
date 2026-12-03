@@ -14,8 +14,8 @@
           <div class="panel-h">
             <div><h2>Inventory masterlist</h2><div class="small-muted">Movement columns show <strong>${h(data.label)}</strong>; Available is the current balance from batches.</div></div>
             <div class="d-flex gap-2 flex-wrap align-items-center">
-              <input type="search" class="form-control form-control-sm" style="width:220px" id="inv-q" placeholder="Search name, ID or category">
-              <select class="form-select form-select-sm w-auto" id="inv-cat"><option value="">All categories</option>${cats.map((c) => `<option value="${h(c.category_id)}">${h(c.category_name)}</option>`).join('')}</select>
+              <input type="search" class="form-control form-control-sm" style="width:220px" id="inv-q" placeholder="Search name, ID or ${App.t('category')}">
+              <select class="form-select form-select-sm w-auto" id="inv-cat"><option value="">All ${App.t('categories')}</option>${cats.map((c) => `<option value="${h(c.category_id)}">${h(c.category_name)}</option>`).join('')}</select>
               <select class="form-select form-select-sm w-auto" id="inv-status">
                 <option value="">All statuses</option><option>IN STOCK</option><option>LOW STOCK</option><option>OUT OF STOCK</option><option>EXPIRING SOON</option><option>EXPIRED</option><option value="INACTIVE">Inactive items</option>
               </select>
@@ -29,7 +29,7 @@
       const cols = [
         { key: 'item_id', label: 'Item ID', render: (r) => `<span class="mono">${h(r.item_id)}</span>` },
         { key: 'item_name', label: 'Name', render: (r) => `<div class="fw-600">${h(r.item_name)}</div>${r.item_status === 'INACTIVE' ? UI.badge('INACTIVE') : ''}` },
-        { key: 'category_name', label: 'Category', render: (r) => `<span class="small">${h(r.category_name)}</span>` },
+        { key: 'category_name', label: App.t('Category'), render: (r) => `<span class="small">${h(r.category_name)}</span>` },
         { key: 'unit', label: 'Unit' },
         { key: 'beginning', label: 'Beginning', num: true, render: (r) => UI.qty(r.beginning) },
         { key: 'initial', label: 'Initial', num: true, render: (r) => (r.initial ? `<span class="text-forest">${UI.qty(r.initial)}</span>` : '0') },

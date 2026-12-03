@@ -11,12 +11,13 @@ const ledger = require('./ledger');
 const batchSvc = require('./batch');
 const audit = require('./audit');
 const inventory = require('./inventory');
+const siteSvc = require('./site');
 
 function submit(ctx, p = {}) {
   const db = ctx.db;
-  const item = inventory.requireItem(db, p.itemId);
+  const item = inventory.requireItem(db, p.itemId, ctx.site);
   const type = oneOf(p.adjustmentType, ADJUSTMENT_TYPES, 'Adjustment type');
-  const date = ledger.txnDate(db, p.date, 'Adjustment date');
+  const date = ledger.txnDate(db, p.date, 'Adjustment date', ctx.site);
   const reason = str(p.reason, 300, { label: 'Reason', required: true });
   if (reason.length < 3) fail('VALIDATION', 'Please describe the reason for this adjustment.');
   const remarks = str(p.remarks, 250, { label: 'Remarks' });
@@ -98,14 +99,15 @@ function submit(ctx, p = {}) {
 }
 
 function list(ctx, p = {}) {
-  const where = [];
-  const args = [];
+  const where = ['i.site = ?'];
+  const args = [siteSvc.must(ctx.site)];
   if (p.from) { where.push('a.date >= ?'); args.push(p.from); }
   if (p.to) { where.push('a.date <= ?'); args.push(p.to); }
   if (p.itemId) { where.push('a.item_id = ?'); args.push(p.itemId); }
   const limit = Math.min(Number(p.limit) || 500, 5000);
+  const w = `WHERE ${where.join(' AND ')}`;
   return ctx.db.prepare(`SELECT a.*, i.item_name, i.unit FROM adjustments a JOIN items i ON i.item_id = a.item_id
-                         ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY a.timestamp DESC, a.adjustment_id DESC LIMIT ?`)
+                         ${w} ORDER BY a.timestamp DESC, a.adjustment_id DESC LIMIT ?`)
     .all(...args, limit);
 }
 

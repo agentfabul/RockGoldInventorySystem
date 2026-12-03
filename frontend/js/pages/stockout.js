@@ -1,5 +1,5 @@
 'use strict';
-/* Stock Out (daily consumption): multi-line, FIFO, never below zero. */
+/* Stock Out (canteen: daily consumption · warehouse: issue supplies): multi-line, FIFO, never below zero. */
 (function () {
   const { h } = UI;
 
@@ -10,20 +10,27 @@
       const maxDate = App.settings.ALLOW_FUTURE_DATES === 'TRUE' ? '' : UI.today();
       let items = await API.call('inventory.picker', { date: UI.today() });
       const blockExpired = App.settings.BLOCK_EXPIRED_CONSUMPTION === 'TRUE';
+      const wh = App.isWarehouse();
+      const purposes = wh
+        ? ['Office cleaning', 'Canteen cleaning', 'Truck washing', 'Vehicle service', 'Uniform issue', 'Replacement', 'Restroom supplies']
+        : ['Breakfast service', 'Lunch service', 'Dinner service', 'Snacks / merienda', 'Staff meal', 'Catering order', 'Cleaning'];
       el.innerHTML = `
-        <div class="op-header op-out"><i class="bi bi-box-arrow-up big"></i><div><h2>Stock Out · Daily Consumption</h2>
-          <p>Record ingredients and supplies used. Stock is drawn from the oldest batch first (FIFO) and can never go below zero.${blockExpired ? ' Expired batches are excluded — discard them with an "Expired" adjustment.' : ''}</p></div></div>
+        <div class="op-header op-out"><i class="bi bi-box-arrow-up big"></i><div><h2>${App.t('Stock Out · Daily Consumption')}</h2>
+          <p>${wh ? 'Record supplies issued from the warehouse and who received them.' : 'Record ingredients and supplies used.'} Stock is drawn from the oldest batch first (FIFO) and can never go below zero.${blockExpired ? ' Expired batches are excluded — discard them with an "Expired" adjustment.' : ''}</p></div></div>
         <form class="panel" id="so-form" novalidate>
           <div class="panel-b hdr"><div class="row g-3">
-            <div class="col-md-3"><label class="form-label req">Consumption date</label><input type="date" class="form-control" name="consumptionDate" value="${UI.today()}" max="${maxDate}" required></div>
-            <div class="col-md-5"><label class="form-label">Default purpose / usage</label><input class="form-control" name="purpose" maxlength="200" placeholder="e.g. Lunch service, Breakfast, Staff meal" list="so-purposes">
-              <datalist id="so-purposes"><option>Breakfast service</option><option>Lunch service</option><option>Dinner service</option><option>Snacks / merienda</option><option>Staff meal</option><option>Catering order</option><option>Cleaning</option></datalist></div>
-            <div class="col-md-4"><label class="form-label">Recorded by</label><input class="form-control" value="${h(App.user.full_name)}" readonly></div>
+            <div class="col-md-3"><label class="form-label req" for="so-date">${App.t('Consumption date')}</label><input type="date" class="form-control" id="so-date" name="consumptionDate" value="${UI.today()}" max="${maxDate}" required></div>
+            ${wh ? `<div class="col-md-3"><label class="form-label req" for="so-issued">Issued to</label><input class="form-control" id="so-issued" name="issuedTo" maxlength="120" required placeholder="e.g. Canteen, Office, Truck ABC-123" list="so-issued-list">
+              <datalist id="so-issued-list"><option>Canteen</option><option>Office</option><option>Truck / Service</option><option>Warehouse</option></datalist>
+              <div class="form-text">Department, vehicle or person who received the items.</div></div>` : ''}
+            <div class="col-md-${wh ? 3 : 5}"><label class="form-label" for="so-purpose">Default purpose / usage</label><input class="form-control" id="so-purpose" name="purpose" maxlength="200" placeholder="${wh ? 'e.g. Office cleaning' : 'e.g. Lunch service, Breakfast, Staff meal'}" list="so-purposes">
+              <datalist id="so-purposes">${purposes.map((p) => `<option>${h(p)}</option>`).join('')}</datalist></div>
+            <div class="col-md-${wh ? 3 : 4}"><label class="form-label">Recorded by</label><input class="form-control" value="${h(App.user.full_name)}" readonly></div>
           </div></div>
           <div class="panel-b pt-0">
             <div class="table-wrap" style="overflow:visible"><table class="table lines-table align-top"><thead><tr>
-              <th style="min-width:250px">Item *</th><th class="num" style="width:120px">Available</th><th style="width:130px">Qty consumed *</th><th style="width:70px">Unit</th>
-              <th style="min-width:180px">Purpose / usage *</th><th style="min-width:150px">Remarks</th><th></th></tr></thead>
+              <th style="min-width:250px">Item *</th><th class="num" style="width:120px">Available</th><th style="width:130px">${App.t('Qty consumed')} *</th><th style="width:70px">Unit</th>
+              ${wh ? '<th style="min-width:150px">Issued to</th>' : ''}<th style="min-width:180px">Purpose / usage *</th><th style="min-width:150px">Remarks</th><th></th></tr></thead>
               <tbody id="so-lines"></tbody></table></div>
             <button type="button" class="btn btn-sm btn-outline-primary" id="so-add"><i class="bi bi-plus-lg me-1"></i>Add line</button>
           </div>
@@ -67,7 +74,8 @@
           <td class="num pt-2" data-cur>—</td>
           <td><input type="number" class="form-control" data-f="quantity" min="0.001" step="0.001" required></td>
           <td class="pt-2" data-unit>—</td>
-          <td><input class="form-control" data-f="purpose" maxlength="200" list="so-purposes" placeholder="Uses default if blank"></td>
+          ${wh ? '<td><input class="form-control" data-f="issuedTo" maxlength="120" list="so-issued-list" placeholder="Uses default if blank" aria-label="Issued to"></td>' : ''}
+          <td><input class="form-control" data-f="purpose" maxlength="200" list="so-purposes" placeholder="Uses default if blank" aria-label="Purpose"></td>
           <td><input class="form-control" data-f="remarks" maxlength="250"></td>
           <td><button type="button" class="btn btn-sm btn-light text-danger" data-del title="Remove line"><i class="bi bi-trash"></i></button></td>`;
         tbody.appendChild(tr);
@@ -104,6 +112,7 @@
         e.preventDefault();
         if (!UI.requireFields(form.querySelector('.hdr'))) return;
         const defPurpose = form.querySelector('[name=purpose]').value.trim();
+        const defIssued = wh ? form.querySelector('[name=issuedTo]').value.trim() : '';
         const rows = [...tbody.querySelectorAll('tr')].filter((tr) => tr.dataset.item || tr.querySelector('[data-pick]').value.trim() || tr.querySelector('[data-f=quantity]').value);
         if (!rows.length) { UI.toast('Choose at least one item.', 'warning'); return; }
         let ok = true;
@@ -114,36 +123,43 @@
           const noPurpose = !pIn.value.trim() && !defPurpose;
           pIn.classList.toggle('is-invalid', noPurpose);
           if (noPurpose) ok = false;
+          if (wh) {
+            const iIn = tr.querySelector('[data-f=issuedTo]');
+            const noIssued = !iIn.value.trim() && !defIssued;
+            iIn.classList.toggle('is-invalid', noIssued);
+            if (noIssued) ok = false;
+          }
           if (tr.querySelector('[data-f=quantity]').classList.contains('is-invalid')) ok = false;
         });
         recalc();
         if (rows.some((tr) => tr.querySelector('[data-f=quantity]').classList.contains('is-invalid'))) ok = false;
-        if (!ok) { UI.toast('Please fix the highlighted lines (item, quantity within available stock and purpose).', 'warning'); return; }
+        if (!ok) { UI.toast(`Please fix the highlighted lines (item, quantity within available stock${wh ? ', issued to' : ''} and purpose).`, 'warning'); return; }
         const lines = rows.map((tr) => ({
           itemId: tr.dataset.item, quantity: tr.querySelector('[data-f=quantity]').value,
-          purpose: tr.querySelector('[data-f=purpose]').value.trim() || defPurpose, remarks: tr.querySelector('[data-f=remarks]').value
+          purpose: tr.querySelector('[data-f=purpose]').value.trim() || defPurpose, remarks: tr.querySelector('[data-f=remarks]').value,
+          ...(wh ? { issuedTo: tr.querySelector('[data-f=issuedTo]').value.trim() || defIssued } : {})
         }));
         const run = {};
         const okGo = await UI.confirm({
           title: 'Confirm Stock Out', okText: 'Save Stock Out', okClass: 'btn-op-out', size: 'lg',
-          body: `<p class="mb-2">Consumption date <strong>${UI.date(dateIn.value)}</strong></p>
-            <table class="table table-sm"><thead><tr><th>Item</th><th class="num">Available</th><th class="num">Consumed</th><th class="num">Remaining</th><th>Purpose</th></tr></thead>
+          body: `<p class="mb-2">${App.t('Consumption date')} <strong>${UI.date(dateIn.value)}</strong></p>
+            <table class="table table-sm"><thead><tr><th>Item</th><th class="num">Available</th><th class="num">${App.t('Consumed')}</th><th class="num">Remaining</th>${wh ? '<th>Issued to</th>' : ''}<th>Purpose</th></tr></thead>
             <tbody>${lines.map((l) => {
               const it = items.find((x) => x.item_id === l.itemId);
               const avail = run[l.itemId] !== undefined ? run[l.itemId] : it.usable;
               const rem = UI.round3(avail - Number(l.quantity));
               run[l.itemId] = rem;
-              return `<tr><td>${h(it.item_name)}</td><td class="num">${UI.qty(avail)}</td><td class="num text-danger">−${UI.qty(l.quantity)}</td><td class="num fw-600">${UI.qty(rem)} ${h(it.unit)}</td><td class="small">${h(l.purpose)}</td></tr>`;
+              return `<tr><td>${h(it.item_name)}</td><td class="num">${UI.qty(avail)}</td><td class="num text-danger">−${UI.qty(l.quantity)}</td><td class="num fw-600">${UI.qty(rem)} ${h(it.unit)}</td>${wh ? `<td class="small">${h(l.issuedTo)}</td>` : ''}<td class="small">${h(l.purpose)}</td></tr>`;
             }).join('')}</tbody></table>`
         });
         if (!okGo) return;
         await UI.busy(form.querySelector('[type=submit]'), async () => {
           try {
-            const data = await API.call('stockOut.submit', { requestId, consumptionDate: dateIn.value, purpose: defPurpose, lines });
+            const data = await API.call('stockOut.submit', { requestId, consumptionDate: dateIn.value, purpose: defPurpose, ...(wh ? { issuedTo: defIssued } : {}), lines });
             App.changed();
             const m = UI.modal({
               title: 'Saved',
-              body: Shared.resultSummary('Stock Out recorded', data.lines, `<div class="small-muted">FIFO consumption cost: <strong class="text-dark">${UI.money(data.totalCost)}</strong></div>
+              body: Shared.resultSummary('Stock Out recorded', data.lines, `<div class="small-muted">${App.t('FIFO consumption cost')}: <strong class="text-dark">${UI.money(data.totalCost)}</strong></div>
                 <details class="mt-2 small"><summary>Batches drawn (FIFO)</summary><ul class="mt-1">${data.lines.map((l) => `<li>${h(l.itemName)}: ${l.batches.map((b) => `${h(b.batchId)} ${UI.qty(b.quantity)} @ ${UI.money(b.unitCost)}`).join(', ')}</li>`).join('')}</ul></details>`),
               footer: '<button class="btn btn-primary" data-bs-dismiss="modal" autofocus>Record more</button>'
             });

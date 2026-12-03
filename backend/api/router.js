@@ -3,7 +3,8 @@
  * API router: action → handler (the action list lives in ./actions.js), with authentication, role check, one SQLite
  * transaction per write and request-ID idempotency (REQUESTS table).
  *
- * Handler signature: (ctx, payload) where ctx = { db, user, token, requestId, extra }.
+ * Handler signature: (ctx, payload) where ctx = { db, user, token, requestId, site, extra }.
+ * ctx.site (CANTEEN / WAREHOUSE) is resolved here from the user's role; see services/site.js.
  * Response shape: { ok: true, data } | { ok: false, error: { code, message, details } }.
  */
 const connection = require('../db/connection');
@@ -11,6 +12,7 @@ const { AppError, nowStamp } = require('../services/util');
 const auth = require('../services/auth');
 const audit = require('../services/audit');
 const constants = require('../services/constants');
+const siteSvc = require('../services/site');
 const { actions, PUBLIC, USER, ADMIN } = require('./actions');
 
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -43,12 +45,19 @@ async function dispatch(action, payload, meta = {}) {
   const p = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
   try {
     const db = connection.get();
-    const ctx = { db, user: null, token: meta.token || null, requestId: null, extra: meta.extra || {} };
+    const ctx = { db, user: null, token: meta.token || null, requestId: null, site: null, extra: meta.extra || {} };
     if (def.access !== PUBLIC) {
       ctx.user = auth.authenticate(db, ctx.token);
       if (def.access === ADMIN && ctx.user.role !== constants.ROLES.ADMIN) {
         audit.log(db, ctx.user, 'PERMISSION_DENIED', 'ACTION', action, 'Administrator role required');
         throw new AppError('FORBIDDEN', 'This action requires an administrator account.');
+      }
+      // Which inventory site this request works on. Staff are locked to their own site.
+      try {
+        ctx.site = siteSvc.forUser(ctx.user, p.site);
+      } catch (e) {
+        if (e.crossSite) audit.log(db, ctx.user, 'PERMISSION_DENIED', 'SITE', action, `Tried to access site ${e.crossSite}`);
+        throw e;
       }
     }
     if (def.idempotent) {

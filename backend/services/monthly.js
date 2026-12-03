@@ -3,21 +3,25 @@
  * Monthly monitoring, closing and rollover.
  * ENDING = BEGINNING + INITIAL + ADDITIONAL − STOCK OUT + ADJ IN − ADJ OUT.
  * Closed months show a frozen snapshot; open months show live ledger figures.
+ * Each site (canteen / warehouse) has its own months, closings and snapshots.
  */
 const { TXN } = require('./constants');
 const { fail, str, r2, r3, today, nowStamp, monthRange, shiftMonth, monthOf } = require('./util');
 const ledger = require('./ledger');
 const audit = require('./audit');
+const siteSvc = require('./site');
 
-function itemsMeta(db) {
+function itemsMeta(db, site) {
   const m = {};
   for (const r of db.prepare(`SELECT i.item_id, i.item_name, i.unit, i.status, i.category_id, c.category_name
-                              FROM items i LEFT JOIN categories c ON c.category_id = i.category_id`).all()) m[r.item_id] = r;
+                              FROM items i LEFT JOIN categories c ON c.category_id = i.category_id
+                              WHERE i.site = ?`).all(siteSvc.must(site))) m[r.item_id] = r;
   return m;
 }
 
-function closedPeriod(db, month, year) {
-  return db.prepare(`SELECT * FROM monthly_periods WHERE month = ? AND year = ? AND status = 'CLOSED'`).get(month, year) || null;
+function closedPeriod(db, month, year, site) {
+  return db.prepare(`SELECT * FROM monthly_periods WHERE month = ? AND year = ? AND site = ? AND status = 'CLOSED'`)
+    .get(month, year, siteSvc.must(site)) || null;
 }
 
 function snapshotRows(db, periodId) {
@@ -43,9 +47,9 @@ function totalsOf(rows) {
 }
 
 /** Live (ledger) figures for a month, only items with a balance or movement. */
-function liveRows(db, range) {
-  const meta = itemsMeta(db);
-  const figs = ledger.computePeriod(db, range.start, range.end);
+function liveRows(db, range, site) {
+  const meta = itemsMeta(db, site);
+  const figs = ledger.computePeriod(db, range.start, range.end, site);
   return Object.keys(figs).map((id) => toRow(meta, id, figs[id]))
     .sort((a, b) => a.item_name.localeCompare(b.item_name));
 }
@@ -55,18 +59,18 @@ function getMonth(ctx, p = {}) {
   const db = ctx.db;
   const t = today();
   const range = monthRange(p.month || Number(t.slice(5, 7)), p.year || Number(t.slice(0, 4)));
-  const cp = closedPeriod(db, range.month, range.year);
+  const cp = closedPeriod(db, range.month, range.year, ctx.site);
   let rows;
   if (cp) {
-    const meta = itemsMeta(db);
+    const meta = itemsMeta(db, ctx.site);
     rows = snapshotRows(db, cp.period_id).map((s) => toRow(meta, s.item_id, {
       beginning: s.beginning_stock, initial: s.initial_stock, additional: s.additional_stock, stockOut: s.total_stock_out,
       adjIn: s.adjustment_in, adjOut: s.adjustment_out, ending: s.ending_stock, purchaseCost: s.purchase_cost, consumptionCost: s.consumption_cost
     })).sort((a, b) => a.item_name.localeCompare(b.item_name));
   } else {
-    rows = liveRows(db, range);
+    rows = liveRows(db, range, ctx.site);
   }
-  const lc = ledger.latestClosed(db);
+  const lc = ledger.latestClosed(db, ctx.site);
   return {
     month: range.month, year: range.year, label: range.label, start: range.start, end: range.end,
     status: cp ? 'CLOSED' : 'OPEN', source: cp ? 'SNAPSHOT' : 'LIVE',
@@ -79,13 +83,16 @@ function getMonth(ctx, p = {}) {
 /** Period history from the first month with activity up to the current month. */
 function history(ctx) {
   const db = ctx.db;
+  const site = siteSvc.must(ctx.site);
   const t = today();
-  const first = db.prepare(`SELECT MIN(date) d FROM transactions WHERE transaction_type != ?`).get(TXN.CLOSING).d;
+  const first = db.prepare(`SELECT MIN(date) d FROM transactions WHERE transaction_type != ?
+                            AND item_id IN (SELECT item_id FROM items WHERE site = ?)`).get(TXN.CLOSING, site).d;
   const cur = monthOf(t);
   const start = first ? monthOf(first) : cur;
-  const periods = db.prepare('SELECT * FROM monthly_periods ORDER BY year, month, period_id').all();
+  const periods = db.prepare('SELECT * FROM monthly_periods WHERE site = ? ORDER BY year, month, period_id').all(site);
   const counts = {};
-  for (const r of db.prepare(`SELECT substr(date, 1, 7) k, COUNT(*) c FROM transactions WHERE transaction_type != ? GROUP BY k`).all(TXN.CLOSING)) counts[r.k] = r.c;
+  for (const r of db.prepare(`SELECT substr(date, 1, 7) k, COUNT(*) c FROM transactions WHERE transaction_type != ?
+                              AND item_id IN (SELECT item_id FROM items WHERE site = ?) GROUP BY k`).all(TXN.CLOSING, site)) counts[r.k] = r.c;
   const out = [];
   let m = start.month, y = start.year;
   let guard = 0;
@@ -109,24 +116,26 @@ function history(ctx) {
 /** Admin: close a month (freeze snapshot, block new entries dated in it). */
 function closeMonth(ctx, p = {}) {
   const db = ctx.db;
+  const site = siteSvc.must(ctx.site);
   const range = monthRange(p.month, p.year);
   const t = today();
   if (range.start > t) fail('VALIDATION', `${range.label} has not started yet and cannot be closed.`);
-  if (closedPeriod(db, range.month, range.year)) fail('VALIDATION', `${range.label} is already closed.`);
-  const lc = ledger.latestClosed(db);
+  if (closedPeriod(db, range.month, range.year, site)) fail('VALIDATION', `${range.label} is already closed.`);
+  const lc = ledger.latestClosed(db, site);
   if (lc && lc.index > range.index) fail('VALIDATION', `${range.label} is earlier than the latest closed month (${lc.label}).`);
 
   // Earlier months with activity must be closed first.
   const after = lc ? lc.end : '0000-00-00';
   const pending = db.prepare(`SELECT DISTINCT substr(date, 1, 7) k FROM transactions
-                              WHERE transaction_type != ? AND date > ? AND date < ? ORDER BY k`).all(TXN.CLOSING, after, range.start);
+                              WHERE transaction_type != ? AND date > ? AND date < ?
+                              AND item_id IN (SELECT item_id FROM items WHERE site = ?) ORDER BY k`).all(TXN.CLOSING, after, range.start, site);
   if (pending.length) {
     const labels = pending.map((r) => monthRange(Number(r.k.slice(5, 7)), Number(r.k.slice(0, 4))).label);
     fail('PREVIOUS_OPEN', `Close earlier months with activity first: ${labels.join(', ')}.`, labels);
   }
 
-  const meta = itemsMeta(db);
-  const figs = ledger.computePeriod(db, range.start, range.end);
+  const meta = itemsMeta(db, site);
+  const figs = ledger.computePeriod(db, range.start, range.end, site);
 
   // Beginning must equal the previous closed ending.
   if (lc) {
@@ -147,8 +156,8 @@ function closeMonth(ctx, p = {}) {
   const ts = nowStamp();
   const rows = Object.keys(figs).map((id) => toRow(meta, id, figs[id]));
   const totals = totalsOf(rows);
-  const periodId = db.prepare(`INSERT INTO monthly_periods(month, year, status, closed_at, closed_by, totals_json) VALUES (?,?,?,?,?,?)`)
-    .run(range.month, range.year, 'CLOSED', ts, ctx.user.full_name, JSON.stringify(totals)).lastInsertRowid;
+  const periodId = db.prepare(`INSERT INTO monthly_periods(site, month, year, status, closed_at, closed_by, totals_json) VALUES (?,?,?,?,?,?,?)`)
+    .run(site, range.month, range.year, 'CLOSED', ts, ctx.user.full_name, JSON.stringify(totals)).lastInsertRowid;
   const ins = db.prepare(`INSERT INTO inventory_monthly(period_id, item_id, month, year, beginning_stock, initial_stock, additional_stock,
                           total_stock_out, adjustment_in, adjustment_out, ending_stock, purchase_cost, consumption_cost, closing_date, closing_status, closed_by)
                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
@@ -161,8 +170,8 @@ function closeMonth(ctx, p = {}) {
       previous: f.ending, next: f.ending, batchIds: [], reference: `CLOSE-${range.key}`, remarks: `Monthly closing ${range.label}: ending ${f.ending}`
     });
   }
-  audit.log(db, ctx.user, 'CLOSE_MONTH', 'INVENTORY_MONTHLY', range.key,
-    `${range.label} closed; ${rows.length} item(s); purchases ${totals.purchase_cost.toFixed(2)}; consumption ${totals.consumption_cost.toFixed(2)}`);
+  audit.log(db, ctx.user, 'CLOSE_MONTH', 'INVENTORY_MONTHLY', `${site} ${range.key}`,
+    `${siteSvc.label(site)} ${range.label} closed; ${rows.length} item(s); purchases ${totals.purchase_cost.toFixed(2)}; consumption ${totals.consumption_cost.toFixed(2)}`);
   return { month: range.month, year: range.year, label: range.label, periodId, items: rows.length, totals };
 }
 
@@ -172,21 +181,21 @@ function reopenMonth(ctx, p = {}) {
   const range = monthRange(p.month, p.year);
   const reason = str(p.reason, 300, { label: 'Reason', required: true });
   if (reason.length < 5) fail('VALIDATION', 'Please give a documented reason (at least 5 characters).');
-  const cp = closedPeriod(db, range.month, range.year);
+  const cp = closedPeriod(db, range.month, range.year, ctx.site);
   if (!cp) fail('VALIDATION', `${range.label} is not closed.`);
-  const lc = ledger.latestClosed(db);
+  const lc = ledger.latestClosed(db, ctx.site);
   if (lc.period_id !== cp.period_id) fail('VALIDATION', `Only the latest closed month (${lc.label}) can be reopened.`);
   const ts = nowStamp();
   db.prepare(`UPDATE monthly_periods SET status = 'REOPENED', reopened_at = ?, reopened_by = ?, reopen_reason = ? WHERE period_id = ?`)
     .run(ts, ctx.user.full_name, reason, cp.period_id);
   db.prepare(`UPDATE inventory_monthly SET closing_status = 'SUPERSEDED' WHERE period_id = ?`).run(cp.period_id);
-  audit.log(db, ctx.user, 'REOPEN_MONTH', 'INVENTORY_MONTHLY', range.key, `${range.label} reopened. Reason: ${reason}`);
+  audit.log(db, ctx.user, 'REOPEN_MONTH', 'INVENTORY_MONTHLY', `${ctx.site} ${range.key}`, `${siteSvc.label(ctx.site)} ${range.label} reopened. Reason: ${reason}`);
   return { month: range.month, year: range.year, label: range.label, status: 'OPEN' };
 }
 
 /** Closing snapshot for a specific item / month (used by reports and tests). */
-function snapshotFor(db, month, year) {
-  const cp = closedPeriod(db, month, year);
+function snapshotFor(db, month, year, site) {
+  const cp = closedPeriod(db, month, year, site);
   return cp ? snapshotRows(db, cp.period_id) : null;
 }
 

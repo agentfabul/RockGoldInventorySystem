@@ -15,7 +15,7 @@ function submit(ctx, p = {}) {
 
 /** Prefill data for a line: current balance and last purchase price. */
 function lineInfo(ctx, p = {}) {
-  const it = inventory.requireItem(ctx.db, p.itemId);
+  const it = inventory.requireItem(ctx.db, p.itemId, ctx.site);
   return {
     item_id: it.item_id, item_name: it.item_name, unit: it.unit,
     available: ledger.balance(ctx.db, it.item_id), last_unit_price: batchSvc.lastUnitPrice(ctx.db, it.item_id)

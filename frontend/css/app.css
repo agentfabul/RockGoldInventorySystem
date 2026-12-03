@@ -154,6 +154,7 @@ body { background: var(--gray); font-size: 14px; overflow: hidden; }
 .s-inactive { background: #EEF0EF; color: var(--muted); }
 .s-open { background: #E3EEFB; color: var(--c-new); }
 .s-closed { background: var(--forest); color: #fff; }
+.s-wh { background: #FFF1C7; color: #6B4A00; border: 1px solid #E0A100; }
 
 /* ---------- tables ---------- */
 .table-wrap { overflow-x: auto; }
@@ -241,3 +242,46 @@ kbd { background: #EEF0EF; color: var(--charcoal); border: 1px solid #d8dcd9; fo
   .global-search input { width: 130px; }
   .page { padding: 16px; }
 }
+
+/* ======================================================================
+   Site switcher (administrators) and the WAREHOUSE theme.
+   The warehouse re-uses every component; only the design tokens change:
+   navy #1E3A5F · steel #2F5D8A · safety amber #E0A100.
+   Transaction-type colours (green initial, amber additional, blue new,
+   red out, purple adjustment) keep the same meaning on both sites.
+   ====================================================================== */
+.site-switch { display: flex; gap: 4px; margin: 10px 12px 2px; padding: 3px; border-radius: 10px; background: rgba(255, 255, 255, .08); }
+.site-switch button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; border: 0; border-radius: 8px;
+  background: transparent; color: #e3efe8; font-size: 12.5px; font-weight: 600; }
+.site-switch button:hover { background: rgba(255, 255, 255, .1); color: #fff; }
+.site-switch button.active { background: #fff; color: var(--forest); }
+.site-switch button:focus-visible, .nav-link-item:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+body.site-warehouse {
+  --forest: #1E3A5F;
+  --forest-dark: #152A45;
+  --forest-light: #2F5D8A;
+  --sage: #E7EEF6;
+  --cream: #FFF4D6;
+  --wh-amber: #E0A100;
+  --c-initial: #1E3A5F;
+  --bs-primary: #1E3A5F;
+  --bs-primary-rgb: 30, 58, 95;
+  --bs-link-color: #2F5D8A;
+  --bs-link-color-rgb: 47, 93, 138;
+  --bs-link-hover-color: #1E3A5F;
+  --bs-focus-ring-color: rgba(30, 58, 95, .25);
+  background: #F4F6F9;
+}
+body.site-warehouse .sidebar { background: linear-gradient(180deg, #1E3A5F 0%, #172E4C 100%); color: #dbe5f1; }
+body.site-warehouse .sidebar-brand .logo-mark { background: var(--wh-amber); color: #1E3A5F; }
+body.site-warehouse .nav-link-item { color: #dbe5f1; }
+body.site-warehouse .nav-link-item.active { background: #fff; color: #1E3A5F; box-shadow: inset 3px 0 0 var(--wh-amber); }
+body.site-warehouse .site-switch button { color: #dbe5f1; }
+body.site-warehouse .site-switch button.active { background: var(--wh-amber); color: #1E3A5F; }
+body.site-warehouse .form-control:focus, body.site-warehouse .form-select:focus, body.site-warehouse .form-check-input:focus {
+  border-color: #8aa6c6; box-shadow: 0 0 0 .2rem rgba(30, 58, 95, .18); }
+body.site-warehouse .stat-card.clickable:hover { border-color: #b3c4d8; }
+body.site-warehouse .page-heading h1::after { content: "Warehouse"; display: inline-block; margin-left: 10px; padding: 2px 8px; border-radius: 6px;
+  background: var(--cream); color: #7a5600; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; vertical-align: middle; }
+body.site-warehouse .op-initial { background: linear-gradient(120deg, #1E3A5F, #2F5D8A); }

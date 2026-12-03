@@ -19,14 +19,29 @@
     { page: 'transactions', label: 'Transactions', icon: 'journal-text' },
     { page: 'reports', label: 'Reports', icon: 'file-earmark-bar-graph' },
     { section: 'Master data' },
-    { page: 'categories', label: 'Categories', icon: 'tags' },
+    { page: 'categories', label: 'Categories', icon: 'tags' }, // "Sections" in the warehouse
     { page: 'suppliers', label: 'Suppliers', icon: 'truck' },
     { section: 'System' },
     { page: 'settings', label: 'Settings', icon: 'gear' }
   ];
 
+  /** Site look and wording. The canteen wording is the default; the warehouse overrides some terms. */
+  const SITE_UI = {
+    CANTEEN: { product: 'Canteen Stock', icon: 'box-seam', nameKey: 'CANTEEN_NAME', label: 'Canteen' },
+    WAREHOUSE: { product: 'Warehouse Stock', icon: 'buildings', nameKey: 'WAREHOUSE_NAME', label: 'Warehouse' }
+  };
+  const WAREHOUSE_TERMS = {
+    Category: 'Section', Categories: 'Sections', category: 'section', categories: 'sections',
+    'Stock Out · Daily Consumption': 'Stock Out · Issue Supplies',
+    'Consumption date': 'Issue date', 'Qty consumed': 'Qty issued', Consumed: 'Issued', consumed: 'issued',
+    Consumption: 'Issued', consumption: 'issued stock', 'Last consumption': 'Last issued',
+    'FIFO consumption cost': 'FIFO cost of issued stock'
+  };
+  const SITE_KEY = 'canteenstock.adminSite';
+
   const App = {
     user: null,
+    site: null, // CANTEEN | WAREHOUSE — staff: fixed by their role; admin: chosen with the site switcher
     settings: {},
     constants: {},
     info: {},
@@ -38,6 +53,33 @@
     lastPing: Date.now(),
 
     isAdmin() { return !!(this.user && this.user.role === 'ADMIN'); },
+    isWarehouse() { return this.site === 'WAREHOUSE'; },
+    /** Site wording: App.t('Category') → "Section" in the warehouse. */
+    t(text) { return this.isWarehouse() && WAREHOUSE_TERMS[text] ? WAREHOUSE_TERMS[text] : text; },
+    siteUi() { return SITE_UI[this.site] || SITE_UI.CANTEEN; },
+    siteName() { return this.settings[this.siteUi().nameKey] || this.siteUi().label; },
+    /** Unit price is optional in the warehouse (quantity-only stock is allowed). */
+    priceRequired() { return !this.isWarehouse(); },
+    roleLabel(role) { return ((this.constants && this.constants.roleLabels) || {})[role] || role; },
+
+    applySiteTheme() {
+      document.body.classList.toggle('site-warehouse', this.isWarehouse());
+      document.body.classList.toggle('site-canteen', !this.isWarehouse());
+      document.body.dataset.site = this.site || '';
+    },
+
+    /** Administrator: switch between canteen and warehouse. */
+    async setSite(site) {
+      if (!this.isAdmin() || site === this.site || !SITE_UI[site]) return;
+      this.site = site;
+      try { localStorage.setItem(SITE_KEY, site); } catch (e) { /* ignore */ }
+      if (window.Shared) Shared.clearCache();
+      this.applySiteTheme();
+      this.renderChrome();
+      this.refreshNotifications();
+      UI.toast(`Switched to ${this.siteName()}.`, 'info');
+      await this.go(this.current && this.canOpen(this.current) ? this.current : 'dashboard');
+    },
 
     register(name, def) { this.pages[name] = def; },
 
@@ -57,6 +99,8 @@
     /* ---------------- auth screens ---------------- */
     showAuth(html, wide) {
       this.teardownPage();
+      this.site = null;
+      this.applySiteTheme();
       document.querySelectorAll('.modal.show').forEach((m) => { const i = bootstrap.Modal.getInstance(m); if (i) i.hide(); });
       document.getElementById('app-shell').classList.add('d-none');
       const scr = document.getElementById('auth-screen');
@@ -159,6 +203,12 @@
     /* ---------------- enter the app ---------------- */
     async enter(user) {
       this.user = user;
+      // Set the site BEFORE any call: staff are locked to theirs; admins resume their last choice.
+      let saved = null;
+      try { saved = localStorage.getItem(SITE_KEY); } catch (e) { /* ignore */ }
+      this.site = user.site || (SITE_UI[saved] ? saved : 'CANTEEN');
+      if (window.Shared) Shared.clearCache();
+      this.applySiteTheme();
       const [me, constants, info] = await Promise.all([API.call('auth.me'), API.call('meta.constants'), API.call('app.info').catch(() => ({}))]);
       this.user = me.user;
       this.settings = me.settings;
@@ -180,11 +230,20 @@
     },
 
     renderChrome() {
-      document.getElementById('brand-canteen').textContent = this.settings.CANTEEN_NAME || '';
-      document.getElementById('auth-canteen').textContent = this.settings.CANTEEN_NAME || 'Offline inventory management';
-      document.title = `Canteen Stock – ${this.settings.CANTEEN_NAME || ''}`;
+      const ui = this.siteUi();
+      document.getElementById('brand-name').textContent = ui.product;
+      document.getElementById('brand-canteen').textContent = this.siteName();
+      document.getElementById('brand-icon').className = `bi bi-${ui.icon}`;
+      document.title = `${ui.product} – ${this.siteName()}`;
       document.getElementById('user-name').textContent = this.user.full_name;
-      document.getElementById('user-role').textContent = this.user.role === 'ADMIN' ? 'Administrator' : 'Staff';
+      document.getElementById('user-role').textContent = this.roleLabel(this.user.role);
+      const sw = document.getElementById('site-switch');
+      sw.classList.toggle('d-none', !this.isAdmin());
+      sw.querySelectorAll('[data-site]').forEach((b) => {
+        const on = b.dataset.site === this.site;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
       document.getElementById('user-avatar').textContent = this.user.full_name.split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
       const d = new Date();
       document.getElementById('today-label').textContent = d.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
@@ -192,7 +251,7 @@
       const nav = document.getElementById('nav');
       nav.innerHTML = NAV.filter((n) => !n.admin || this.isAdmin()).map((n) => (n.section
         ? `<div class="nav-section">${h(n.section)}</div>`
-        : `<button class="nav-link-item" data-page="${n.page}" title="${h(n.label)}"><i class="bi bi-${n.icon}"></i><span>${h(n.label)}</span>${n.dot ? `<span class="op-dot" style="background:${n.dot}"></span>` : ''}</button>`)).join('');
+        : `<button class="nav-link-item" data-page="${n.page}" title="${h(this.t(n.label))}"><i class="bi bi-${n.icon}"></i><span>${h(this.t(n.label))}</span>${n.dot ? `<span class="op-dot" style="background:${n.dot}"></span>` : ''}</button>`)).join('');
       this.highlightNav();
       const ms = document.getElementById('g-month');
       const ys = document.getElementById('g-year');
@@ -234,7 +293,7 @@
       this.highlightNav();
       const qs = new URLSearchParams(params).toString();
       history.replaceState(null, '', `#/${name}${qs ? `?${qs}` : ''}`);
-      document.getElementById('page-title').textContent = page.title;
+      document.getElementById('page-title').textContent = this.t(page.title);
       // Each page gets a brand-new container so its event listeners die with it.
       const host = document.getElementById('page');
       const el = document.createElement('div');
@@ -277,6 +336,10 @@
 
     /* ---------------- shell events ---------------- */
     bindShell() {
+      document.getElementById('site-switch').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-site]');
+        if (b) this.setSite(b.dataset.site);
+      });
       document.getElementById('nav').addEventListener('click', (e) => {
         const b = e.target.closest('[data-page]');
         if (b) this.go(b.dataset.page);

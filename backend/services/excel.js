@@ -87,12 +87,13 @@ function buildWorkbook(d) {
   sheet('Initial Stock Records', 'Initial Stock & New Item Records', d.initRows, inCols, inTotal(d.initRows));
   sheet('Additional Stock Records', 'Additional Stock Records', d.addRows, inCols, inTotal(d.addRows));
 
-  sheet('Stock Out Records', 'Stock Out (Consumption) Records – one row per batch drawn (FIFO)', d.stockOut, [
+  sheet('Stock Out Records', `Stock Out (${d.isWarehouse ? 'Issued' : 'Consumption'}) Records – one row per batch drawn (FIFO)`, d.stockOut, [
     ['Transaction ID', 'transaction_id', 't', 14], ['Consumption Date', 'consumption_date', 'd', 15], ['Item ID', 'item_id', 't', 11],
     ['Item Name', 'item_name', 't', 24], ['Category', 'category_name', 't', 18], ['Batch ID', 'batch_id', 't', 12], ['Quantity Used', 'quantity_used', 'q', 13],
-    ['Unit', 'unit', 't', 8], ['Unit Cost', 'unit_cost', 'm', 12], ['Total Cost', 'total_cost', 'm', 13], ['Purpose', 'purpose', 't', 24],
+    ['Unit', 'unit', 't', 8], ['Unit Cost', 'unit_cost', 'm', 12], ['Total Cost', 'total_cost', 'm', 13],
+    ...(d.isWarehouse ? [['Issued To', 'issued_to', 't', 22]] : []), ['Purpose', 'purpose', 't', 24],
     ['Recorded By', 'recorded_by', 't', 16], ['Remarks', 'remarks', 't', 22]
-  ], ['TOTAL', '', '', '', '', '', '', '', '', sumOf(d.stockOut, 'total_cost'), '', '', '']);
+  ], ['TOTAL', '', '', '', '', '', '', '', '', sumOf(d.stockOut, 'total_cost'), '', '', '', ...(d.isWarehouse ? [''] : [])]);
 
   sheet('Inventory Adjustments', 'Inventory Adjustments', d.adjustments, [
     ['Adjustment ID', 'adjustment_id', 't', 13], ['Date', 'date', 'd', 12], ['Item ID', 'item_id', 't', 11], ['Item Name', 'item_name', 't', 24],

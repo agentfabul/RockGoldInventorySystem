@@ -73,7 +73,7 @@ function registerDesktopActions(A, { paths, appVersion, getMainWindow, relaunchA
     fn: async (ctx, p) => {
       const d = report.getData(ctx, p);
       const res = await dialog.showSaveDialog(win(ctx), {
-        title: 'Save PDF report', defaultPath: path.join(lastDir(), `Canteen_Inventory_${safeName(d.period.label)}.pdf`),
+        title: 'Save PDF report', defaultPath: path.join(lastDir(), `${d.siteLabel}_Inventory_${safeName(d.period.label)}.pdf`),
         filters: [{ name: 'PDF document', extensions: ['pdf'] }]
       });
       if (res.canceled || !res.filePath) return { canceled: true };
@@ -90,7 +90,7 @@ function registerDesktopActions(A, { paths, appVersion, getMainWindow, relaunchA
     fn: async (ctx, p) => {
       const d = report.getData(ctx, p);
       const res = await dialog.showSaveDialog(win(ctx), {
-        title: 'Save Excel workbook', defaultPath: path.join(lastDir(), `Canteen_Inventory_${safeName(d.period.label)}.xlsx`),
+        title: 'Save Excel workbook', defaultPath: path.join(lastDir(), `${d.siteLabel}_Inventory_${safeName(d.period.label)}.xlsx`),
         filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }]
       });
       if (res.canceled || !res.filePath) return { canceled: true };

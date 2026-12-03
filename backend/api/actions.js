@@ -46,9 +46,10 @@ const actions = {
   // ---- reference data
   'meta.constants': {
     access: USER,
-    fn: () => ({
+    fn: (ctx) => ({
       txnTypes: constants.TXN_TYPES, adjustmentTypes: constants.ADJUSTMENT_TYPES, decreaseOnly: constants.DECREASE_ONLY_TYPES,
-      units: constants.DEFAULT_UNITS, roles: Object.values(constants.ROLES)
+      units: constants.DEFAULT_UNITS, roles: Object.values(constants.ROLES), roleLabels: constants.ROLE_LABELS,
+      sites: constants.SITE_LIST, site: ctx.site
     })
   },
   'settings.get': { access: USER, fn: (ctx) => settingsSvc.getAll(ctx.db) },

@@ -50,8 +50,9 @@ function save(ctx, p = {}) {
     } else if (type === 'bool') {
       val = p[key] === true || String(p[key]).toUpperCase() === 'TRUE' ? 'TRUE' : 'FALSE';
     } else {
-      val = str(p[key], key === 'CANTEEN_NAME' ? 100 : 80, { label: key.replace(/_/g, ' ').toLowerCase() });
-      if (key === 'CANTEEN_NAME' && !val) fail('VALIDATION', 'Canteen name is required.');
+      const isName = key === 'CANTEEN_NAME' || key === 'WAREHOUSE_NAME';
+      val = str(p[key], isName ? 100 : 80, { label: key.replace(/_/g, ' ').toLowerCase() });
+      if (isName && !val) fail('VALIDATION', `${key === 'CANTEEN_NAME' ? 'Canteen' : 'Warehouse'} name is required.`);
       if (key === 'CURRENCY_SYMBOL' && !val) fail('VALIDATION', 'Currency symbol is required.');
     }
     if (current[key] !== val) {

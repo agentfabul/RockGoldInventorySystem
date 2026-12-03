@@ -15,13 +15,15 @@ const batchSvc = require('./batch');
 const audit = require('./audit');
 const supplierSvc = require('./supplier');
 const inventory = require('./inventory');
+const siteSvc = require('./site');
+const { SITES } = require('./constants');
 
 const pending = new Map(); // token -> parsed preview
 
 const ITEM_COLS = {
   item_id: ['item id', 'id', 'item code', 'code'],
   item_name: ['item name', 'item', 'name', 'description of item'],
-  category: ['category', 'category name'],
+  category: ['category', 'category name', 'section', 'location'],
   unit: ['unit', 'uom', 'unit of measure'],
   quantity: ['available quantity', 'available', 'opening balance', 'opening quantity', 'quantity', 'qty', 'ending stock', 'balance', 'stock on hand', 'current stock'],
   minimum: ['minimum stock', 'minimum', 'min stock', 'minimum stock level', 'reorder level'],
@@ -104,6 +106,7 @@ function sheetRows(wb, preferredName, mustHave) {
 /** Parses a workbook buffer and builds the preview / validation report. */
 function preview(ctx, { buffer, fileName }) {
   const db = ctx.db;
+  const site = siteSvc.must(ctx.site);
   let wb;
   try { wb = XLSX.read(buffer, { type: 'buffer', cellDates: true }); } catch (e) { fail('IMPORT_INVALID', 'The file could not be read as an Excel workbook (.xlsx).'); }
   const itemSheet = sheetRows(wb, 'Item Masterlist', ['item name']);
@@ -113,7 +116,7 @@ function preview(ctx, { buffer, fileName }) {
   if (cols.unit === undefined) fail('IMPORT_INVALID', 'The "Unit" column was not found.');
 
   const categories = {};
-  for (const c of db.prepare('SELECT * FROM categories').all()) categories[c.category_name.toLowerCase()] = c;
+  for (const c of db.prepare('SELECT * FROM categories WHERE site = ?').all(site)) categories[c.category_name.toLowerCase()] = c;
   const newCategories = new Set();
   const seen = new Map();
   const items = [];
@@ -129,7 +132,7 @@ function preview(ctx, { buffer, fileName }) {
     row.unit = String(get('unit') || '').trim();
     if (!row.unit) row.errors.push('Unit is missing.');
     if (row.unit.length > 20) row.errors.push('Unit is longer than 20 characters.');
-    const catName = String(get('category') || '').trim() || 'Other Supplies';
+    const catName = String(get('category') || '').trim() || (site === SITES.WAREHOUSE ? 'Unassigned' : 'Other Supplies');
     row.category = catName.slice(0, 60);
     if (!categories[row.category.toLowerCase()]) newCategories.add(row.category);
     const q = cellNum(get('quantity'));
@@ -144,19 +147,19 @@ function preview(ctx, { buffer, fileName }) {
     if (up !== null && !Number.isNaN(up) && up >= 0) row.unit_price = r4(up);
     else if (val !== null && !Number.isNaN(val) && val >= 0 && row.quantity > 0) row.unit_price = r4(val / row.quantity);
     else row.unit_price = 0;
-    if (row.quantity > 0 && row.unit_price === 0) row.warnings.push('No price/value found; opening stock will be valued at 0.');
+    if (row.quantity > 0 && row.unit_price === 0 && site !== SITES.WAREHOUSE) row.warnings.push('No price/value found; opening stock will be valued at 0.');
     const exp = cellDate(get('expiry'));
     if (exp === 'INVALID') { row.warnings.push('Expiry date could not be read and was ignored.'); row.expiry = null; } else row.expiry = exp;
     row.inactive = /inactive/i.test(String(get('status') || ''));
     const key = nameKey(row.item_name);
     if (seen.has(key)) row.errors.push(`Duplicate of row ${seen.get(key)} in this file.`);
     else seen.set(key, row.row);
-    const existing = inventory.findByName(db, row.item_name);
+    const existing = inventory.findByName(db, row.item_name, site);
     if (existing) {
       row.action = 'SKIP';
       row.warnings.push(`Already exists as ${existing.item_id}; it will not be imported (use Additional Stock instead).`);
     } else {
-      const sim = inventory.findSimilar(db, row.item_name);
+      const sim = inventory.findSimilar(db, row.item_name, site);
       if (sim.length) row.warnings.push(`Similar to existing: ${sim.slice(0, 3).map((s) => s.item_name).join(', ')}.`);
       row.action = row.errors.length ? 'ERROR' : 'IMPORT';
     }
@@ -198,7 +201,7 @@ function preview(ctx, { buffer, fileName }) {
     suppliersToImport: suppliers.filter((s) => s.action === 'IMPORT').length,
     suppliersSkipped: suppliers.filter((s) => s.action === 'SKIP').length
   };
-  const result = { token, fileName: fileName ? path.basename(fileName) : 'workbook.xlsx', itemSheet: itemSheet.name, supplierSheet: supSheet ? supSheet.name : null, items, suppliers, summary };
+  const result = { token, site, fileName: fileName ? path.basename(fileName) : 'workbook.xlsx', itemSheet: itemSheet.name, supplierSheet: supSheet ? supSheet.name : null, items, suppliers, summary };
   pending.set(token, result);
   if (pending.size > 5) pending.delete(pending.keys().next().value);
   return result;
@@ -209,7 +212,10 @@ function commit(ctx, p = {}) {
   const db = ctx.db;
   const data = pending.get(String(p.token || ''));
   if (!data) fail('IMPORT_EXPIRED', 'The import preview has expired. Please choose the file again.');
-  const cutover = ledger.txnDate(db, p.cutoverDate, 'Cut-over date');
+  const site = siteSvc.must(ctx.site);
+  // The preview was made for one site; never commit it into the other one.
+  if (data.site !== site) fail('VALIDATION', `This preview was made for the ${siteSvc.label(data.site)}. Switch back to it, or choose the file again.`);
+  const cutover = ledger.txnDate(db, p.cutoverDate, 'Cut-over date', site);
   const sup = p.supplierId ? supplierSvc.requireSupplier(db, p.supplierId, { activeOnly: true })
     : db.prepare(`SELECT * FROM suppliers WHERE status = 'ACTIVE' ORDER BY supplier_id LIMIT 1`).get();
   if (!sup) fail('VALIDATION', 'Choose a supplier for the opening balances.');
@@ -232,27 +238,27 @@ function commit(ctx, p = {}) {
   if (withQty.length) {
     purchaseId = nextId(db, 'PUR');
     const total = r2(withQty.reduce((a, r) => a + r2(r.quantity * r.unit_price), 0));
-    db.prepare(`INSERT INTO purchases(purchase_id, purchase_date, supplier_id, reference_number, total_amount, entry_type, recorded_by, remarks, timestamp)
-                VALUES (?,?,?,?,?,?,?,?,?)`).run(purchaseId, cutover, sup.supplier_id, 'OPENING BALANCE', total, STOCK_TYPE.INITIAL,
+    db.prepare(`INSERT INTO purchases(purchase_id, site, purchase_date, supplier_id, reference_number, total_amount, entry_type, recorded_by, remarks, timestamp)
+                VALUES (?,?,?,?,?,?,?,?,?,?)`).run(purchaseId, site, cutover, sup.supplier_id, 'OPENING BALANCE', total, STOCK_TYPE.INITIAL,
       ctx.user.full_name, `Opening balances imported from ${data.fileName}`, ts);
   }
   const catId = (name) => {
-    const c = db.prepare('SELECT category_id FROM categories WHERE category_name = ?').get(name);
+    const c = db.prepare('SELECT category_id FROM categories WHERE category_name = ? AND site = ?').get(name, site);
     if (c) return c.category_id;
     const id = nextId(db, 'CAT');
-    db.prepare('INSERT INTO categories(category_id, category_name, description, status) VALUES (?,?,?,?)').run(id, name, 'Created by Excel import', 'ACTIVE');
+    db.prepare('INSERT INTO categories(category_id, site, category_name, description, status) VALUES (?,?,?,?,?)').run(id, site, name, 'Created by Excel import', 'ACTIVE');
     return id;
   };
   let itemsAdded = 0;
   for (const r of rows) {
-    if (inventory.findByName(db, r.item_name)) fail('DUPLICATE_ITEM', `"${r.item_name}" now exists in the masterlist. Please preview the file again.`);
+    if (inventory.findByName(db, r.item_name, site)) fail('DUPLICATE_ITEM', `"${r.item_name}" now exists in the masterlist. Please preview the file again.`);
     const itemId = nextId(db, 'ITM');
-    db.prepare(`INSERT INTO items(item_id, item_name, name_key, category_id, unit, minimum_stock, description, date_created, status, created_by, updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(itemId, r.item_name, nameKey(r.item_name), catId(r.category), r.unit, r.minimum,
+    db.prepare(`INSERT INTO items(item_id, site, item_name, name_key, category_id, unit, minimum_stock, description, date_created, status, created_by, updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(itemId, site, r.item_name, nameKey(r.item_name), catId(r.category), r.unit, r.minimum,
       r.source_id ? `Imported (source ID ${r.source_id})` : 'Imported', today(), r.inactive ? 'INACTIVE' : 'ACTIVE', ctx.user.full_name, ts);
     itemsAdded++;
     if (r.quantity > 0) {
-      const item = inventory.requireItem(db, itemId);
+      const item = inventory.requireItem(db, itemId, site);
       const total = r2(r.quantity * r.unit_price);
       const expiry = r.expiry && r.expiry >= cutover ? r.expiry : r.expiry;
       const batchId = batchSvc.create(db, { itemId, purchaseId, date: cutover, quantity: r.quantity, unitPrice: r.unit_price, expirationDate: expiry, supplierId: sup.supplier_id, source: 'IMPORT' });
@@ -270,7 +276,7 @@ function commit(ctx, p = {}) {
   }
   pending.delete(data.token);
   audit.log(db, ctx.user, 'IMPORT_EXCEL', 'ITEMS', purchaseId || '',
-    `${data.fileName}: ${itemsAdded} item(s), ${withQty.length} opening balance(s) dated ${cutover}, ${suppliersAdded} supplier(s)`);
+    `${siteSvc.label(site)}: ${data.fileName}: ${itemsAdded} item(s), ${withQty.length} opening balance(s) dated ${cutover}, ${suppliersAdded} supplier(s)`);
   return { itemsAdded, openingBalances: withQty.length, suppliersAdded, purchaseId, cutoverDate: cutover };
 }
 
