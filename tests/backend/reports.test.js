@@ -6,9 +6,9 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const XLSX = require('xlsx-js-style');
-const { createEnv } = require('./helpers');
-const report = require('../main/services/report');
-const excel = require('../main/services/excel');
+const { createEnv } = require('../helpers');
+const report = require('../../backend/services/report');
+const excel = require('../../backend/services/excel');
 
 describe('Reports and exports', () => {
   let env;
@@ -52,7 +52,7 @@ describe('Reports and exports', () => {
     fs.writeFileSync(htmlFile, html);
     const childEnv = Object.assign({}, process.env);
     delete childEnv.ELECTRON_RUN_AS_NODE;
-    const res = spawnSync(electronPath, [path.join(__dirname, 'electron', 'pdf-smoke.js'), htmlFile, pdfFile], { env: childEnv, timeout: 60000, encoding: 'utf8' });
+    const res = spawnSync(electronPath, [path.join(__dirname, '..', 'e2e', 'pdf-smoke.js'), htmlFile, pdfFile], { env: childEnv, timeout: 60000, encoding: 'utf8' });
     assert.equal(res.status, 0, `electron pdf failed: ${res.stderr || res.stdout}`);
     const pdf = fs.readFileSync(pdfFile);
     assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');

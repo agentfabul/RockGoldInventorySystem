@@ -2,7 +2,7 @@
 /**
  * Electron helper used by the test suite: renders an HTML report with
  * webContents.printToPDF (the same call the app uses) and writes the PDF.
- * Usage: electron tests/electron/pdf-smoke.js <input.html> <output.pdf>
+ * Usage: electron tests/e2e/pdf-smoke.js <input.html> <output.pdf>
  */
 const fs = require('fs');
 const path = require('path');

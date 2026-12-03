@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Copies the front-end libraries from node_modules into renderer/vendor so the
+ * Copies the front-end libraries from node_modules into frontend/vendor so the
  * app ships every asset locally (no CDN). Source maps are stripped.
  */
 const fs = require('fs');
@@ -8,7 +8,7 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const nm = (...p) => path.join(root, 'node_modules', ...p);
-const out = (...p) => path.join(root, 'renderer', 'vendor', ...p);
+const out = (...p) => path.join(root, 'frontend', 'vendor', ...p);
 
 const files = [
   [nm('bootstrap', 'dist', 'css', 'bootstrap.min.css'), out('bootstrap', 'bootstrap.min.css')],
@@ -26,4 +26,4 @@ for (const [src, dst] of files) {
   if (/\.(js|css)$/.test(dst)) buf = Buffer.from(buf.toString('utf8').replace(/\/[*/]# sourceMappingURL=.*$/gm, ''), 'utf8');
   fs.writeFileSync(dst, buf);
 }
-console.log('[vendor] front-end libraries copied to renderer/vendor');
+console.log('[vendor] front-end libraries copied to frontend/vendor');

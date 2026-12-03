@@ -1,16 +1,16 @@
 'use strict';
 /**
  * Test helpers: every test file gets its own temporary database file and talks
- * to the app exactly like the renderer does — through the IPC router.
+ * to the app exactly like the frontend does — through the API router (backend/api/router.js).
  */
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const connection = require('../main/db/connection');
-const router = require('../main/ipc/router');
-const auth = require('../main/services/auth');
-const { clock } = require('../main/services/util');
+const connection = require('../backend/db/connection');
+const router = require('../backend/api/router');
+const auth = require('../backend/services/auth');
+const { clock } = require('../backend/services/util');
 
 const ADMIN_PW = 'Admin-pass-123';
 const STAFF_PW = 'Staff-pass-123';
@@ -84,7 +84,7 @@ async function createEnv(opts = {}) {
     lines: [{ itemId, quantity: qtyV, purpose: extra.purpose || 'Lunch service' }]
   }, extra.token);
   env.itemByName = async (name) => (await env.ok('inventory.list', { month: 12, year: 2026 })).items.find((i) => i.item_name === name);
-  env.balance = (itemId) => require('../main/services/ledger').balance(connection.get(), itemId);
+  env.balance = (itemId) => require('../backend/services/ledger').balance(connection.get(), itemId);
   env.batches = (itemId) => connection.get().prepare('SELECT * FROM batches WHERE item_id = ? ORDER BY purchase_date, batch_id').all(itemId);
   env.db = () => connection.get();
   return env;

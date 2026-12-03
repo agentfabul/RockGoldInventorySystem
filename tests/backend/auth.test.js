@@ -2,9 +2,9 @@
 /* Spec test 18: authentication, lockout, roles, deleted/deactivated users, password change. */
 const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { createEnv, ADMIN_PW, STAFF_PW } = require('./helpers');
-const { clock } = require('../main/services/util');
-const auth = require('../main/services/auth');
+const { createEnv, ADMIN_PW, STAFF_PW } = require('../helpers');
+const { clock } = require('../../backend/services/util');
+const auth = require('../../backend/services/auth');
 
 describe('Authentication and roles', () => {
   let env;

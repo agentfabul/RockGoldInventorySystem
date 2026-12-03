@@ -3,7 +3,7 @@
   "productName": "Canteen Stock",
   "version": "1.0.0",
   "description": "Offline desktop canteen inventory management system",
-  "main": "main/main.js",
+  "main": "electron/main.js",
   "author": "RockGold Trading",
   "license": "UNLICENSED",
   "private": true,
@@ -21,8 +21,8 @@
   "scripts": {
     "postinstall": "node scripts/copy-vendor.js",
     "start": "electron .",
-    "test": "node --test --test-concurrency=1 \"tests/*.test.js\"",
-    "test:ui": "electron tests/electron/ui-smoke.js",
+    "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\"",
+    "test:ui": "electron tests/e2e/ui-smoke.js",
     "icon": "electron scripts/make-icon.js",
     "pack": "electron-builder --config build/electron-builder.json --dir",
     "dist": "electron-builder --config build/electron-builder.json --win nsis portable --x64"

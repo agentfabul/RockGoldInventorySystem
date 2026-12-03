@@ -6,24 +6,24 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(path.join(dir, d.name)) : [path.join(dir, d.name)]));
 
 describe('Offline operation and security hardening', () => {
   test('renderer loads only bundled assets (no CDN, no remote fonts)', () => {
-    const html = fs.readFileSync(path.join(root, 'renderer', 'index.html'), 'utf8');
+    const html = fs.readFileSync(path.join(root, 'frontend', 'index.html'), 'utf8');
     for (const m of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
       assert.ok(!/^(https?:)?\/\//i.test(m[1]), `remote asset referenced: ${m[1]}`);
-      assert.ok(fs.existsSync(path.join(root, 'renderer', m[1])), `missing bundled asset: ${m[1]}`);
+      assert.ok(fs.existsSync(path.join(root, 'frontend', m[1])), `missing bundled asset: ${m[1]}`);
     }
-    const own = walk(path.join(root, 'renderer')).filter((f) => !f.includes(`${path.sep}vendor${path.sep}`) && /\.(html|js|css)$/.test(f));
+    const own = walk(path.join(root, 'frontend')).filter((f) => !f.includes(`${path.sep}vendor${path.sep}`) && /\.(html|js|css)$/.test(f));
     for (const f of own) assert.ok(!/https?:\/\//i.test(fs.readFileSync(f, 'utf8')), `URL found in ${path.relative(root, f)}`);
-    const vendorCss = walk(path.join(root, 'renderer', 'vendor')).filter((f) => f.endsWith('.css'));
+    const vendorCss = walk(path.join(root, 'frontend', 'vendor')).filter((f) => f.endsWith('.css'));
     for (const f of vendorCss) assert.ok(!/url\(\s*["']?(https?:)?\/\//i.test(fs.readFileSync(f, 'utf8')), `remote url() in ${f}`);
   });
 
   test('Content-Security-Policy blocks remote content', () => {
-    const html = fs.readFileSync(path.join(root, 'renderer', 'index.html'), 'utf8');
+    const html = fs.readFileSync(path.join(root, 'frontend', 'index.html'), 'utf8');
     const csp = /Content-Security-Policy"\s+content="([^"]+)"/.exec(html)[1];
     assert.match(csp, /default-src 'self'/);
     assert.match(csp, /script-src 'self'(;|$)/);
@@ -33,7 +33,7 @@ describe('Offline operation and security hardening', () => {
   });
 
   test('main process: isolation, sandbox, request blocking, no network modules', () => {
-    const main = fs.readFileSync(path.join(root, 'main', 'main.js'), 'utf8');
+    const main = fs.readFileSync(path.join(root, 'electron', 'main.js'), 'utf8');
     assert.match(main, /contextIsolation: true/);
     assert.match(main, /nodeIntegration: false/);
     assert.match(main, /sandbox: true/);
@@ -41,9 +41,9 @@ describe('Offline operation and security hardening', () => {
     assert.match(main, /setWindowOpenHandler\(\(\) => \(\{ action: 'deny' \}\)\)/);
     assert.match(main, /will-navigate/);
     assert.match(main, /requestSingleInstanceLock/);
-    const preload = fs.readFileSync(path.join(root, 'main', 'preload.js'), 'utf8');
+    const preload = fs.readFileSync(path.join(root, 'electron', 'preload.js'), 'utf8');
     assert.match(preload, /exposeInMainWorld\('api', Object\.freeze\(\{ call \}\)\)/);
-    for (const f of walk(path.join(root, 'main')).filter((x) => x.endsWith('.js'))) {
+    for (const f of [...walk(path.join(root, 'backend')), ...walk(path.join(root, 'electron'))].filter((x) => x.endsWith('.js'))) {
       const src = fs.readFileSync(f, 'utf8');
       assert.ok(!/require\(['"](https?|net|dns|tls|dgram)['"]\)/.test(src), `network module required in ${f}`);
       assert.ok(!/\bfetch\(/.test(src), `fetch() used in ${f}`);
@@ -51,7 +51,7 @@ describe('Offline operation and security hardening', () => {
   });
 
   test('SQL is parameterized (no string-built queries with user input)', () => {
-    for (const f of walk(path.join(root, 'main', 'services'))) {
+    for (const f of walk(path.join(root, 'backend', 'services'))) {
       const src = fs.readFileSync(f, 'utf8');
       // Interpolations inside SQL are limited to constants/whitelisted fragments; user values use ? or @named.
       for (const m of src.matchAll(/prepare\(`([^`]*)`\)/g)) {
@@ -71,7 +71,7 @@ describe('Offline operation and security hardening', () => {
     const shots = fs.mkdtempSync(path.join(require('os').tmpdir(), 'canteenstock-shots-'));
     const env = Object.assign({}, process.env);
     delete env.ELECTRON_RUN_AS_NODE;
-    const res = spawnSync(electronPath, [path.join(__dirname, 'electron', 'ui-smoke.js'), shots], { env, encoding: 'utf8', timeout: 280000 });
+    const res = spawnSync(electronPath, [path.join(__dirname, '..', 'e2e', 'ui-smoke.js'), shots], { env, encoding: 'utf8', timeout: 280000 });
     const out = `${res.stdout}\n${res.stderr}`;
     assert.equal(res.status, 0, out.split('\n').filter((l) => /✖|problem|  - /.test(l)).join('\n') || out.slice(-2000));
     assert.match(out, /no network requests/);

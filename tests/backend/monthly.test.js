@@ -2,8 +2,8 @@
 /* Spec tests 8 and 9: monthly closing, rollover and filtering. */
 const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { createEnv } = require('./helpers');
-const { clock } = require('../main/services/util');
+const { createEnv } = require('../helpers');
+const { clock } = require('../../backend/services/util');
 
 describe('Monthly monitoring, closing and rollover', () => {
   let env;

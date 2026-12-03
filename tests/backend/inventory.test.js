@@ -2,7 +2,7 @@
 /* Spec tests 1–7, 10–12, 15–17: inventory engine. */
 const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { createEnv } = require('./helpers');
+const { createEnv } = require('../helpers');
 
 describe('Inventory engine (specification scenario)', () => {
   let env;
@@ -225,7 +225,7 @@ describe('Inventory engine (specification scenario)', () => {
       (SELECT COUNT(*) FROM stock_out s LEFT JOIN transactions t ON t.transaction_id = s.transaction_id WHERE t.transaction_id IS NULL) +
       (SELECT COUNT(*) FROM adjustments a LEFT JOIN transactions t ON t.transaction_id = a.transaction_id WHERE t.transaction_id IS NULL) AS n`).get().n;
     assert.equal(orphan, 0);
-    const ledger = require('../main/services/ledger');
+    const ledger = require('../../backend/services/ledger');
     for (const it of db.prepare('SELECT item_id FROM items').all()) {
       assert.equal(ledger.ledgerBalance(db, it.item_id), ledger.balance(db, it.item_id), it.item_id);
     }

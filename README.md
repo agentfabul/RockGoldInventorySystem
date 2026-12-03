@@ -203,24 +203,35 @@ The quantity column can be named *Quantity*, *Opening Balance*, *Available* and 
 
 ## 11. For developers
 
+The code is split by layer. **To track down a bug, start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**,
+which maps each screen to its frontend file, API actions and backend service. Log bugs in [docs/BUGS.md](docs/BUGS.md).
+
 ```
-main/                 Electron main process
-  main.js             window, security, IPC, dialogs, PDF/print, automatic backups
+frontend/             UI: index.html, css/, js/ (api.js client, app.js shell, ui-kit.js, pages/*.js), vendor/
+electron/             desktop shell
+  main.js             window, security, IPC bridge, automatic backups
   preload.js          exposes only window.api.call(action, payload)
+backend/
+  api/
+    actions.js        API catalogue: every action name → service function + access level
+    desktop-actions.js  actions that need Electron: save dialogs, PDF, print, backup/restore, import picker
+    router.js         login and role check, transaction + request-ID idempotency, error mapping
+  services/           business logic (inventory, initialStock, additionalStock, newItem, purchase, stockOut,
+                      batch (FIFO), ledger, adjustment, monthly, dashboard, report, excel, supplier,
+                      category, auth, backup, import, audit, settings, util)
   db/                 connection.js, migrations/, seed.js
-  services/           business logic (inventory, initialStock, additionalStock, newItem, stockOut,
-                      batch (FIFO), adjustment, monthly, dashboard, report, excel, supplier,
-                      category, auth, backup, import, audit, ledger, settings, util)
-  ipc/router.js       action → handler, role check, transaction + request-ID idempotency
-renderer/             index.html, css/, js/ (api.js, app.js, ui-kit.js, pages/*.js), vendor/
+tests/
+  backend/            logic tests through the real API router (node:test)
+  security/           offline and hardening checks; also launches the e2e UI smoke test
+  e2e/                Electron UI smoke test and PDF smoke test
+  helpers.js          temporary database + API test client
 build/                icons and electron-builder config
-tests/                automated tests (node:test) + Electron PDF and UI smoke tests
 scripts/              vendor copy, icon generator
-docs/                 manual UI test checklist
+docs/                 ARCHITECTURE.md (bug map), BUGS.md (bug log), adr/, manual UI test checklist
 ```
 
 ```powershell
-npm install          # also copies Bootstrap / icons / Chart.js into renderer/vendor
+npm install          # also copies Bootstrap / icons / Chart.js into frontend/vendor
 npm start            # run the app
 npm test             # all automated tests (temporary databases; includes Electron PDF + UI runs)
 npm run test:ui      # only the end-to-end UI smoke test (screenshots in ./test-screenshots)
@@ -230,7 +241,7 @@ npm run icon         # regenerate build/icon.ico and icon.png
 
 **Security model:** `contextIsolation: true`, `nodeIntegration: false` and `sandbox: true`.
 Strict Content-Security-Policy. Every non-`file:` request is cancelled, and navigation or new windows are blocked.
-All validation, permissions and SQL run in the main process. SQL is parameterized only.
+All validation, permissions and SQL run in the backend (Electron main process), never in the frontend. SQL is parameterized only.
 The ledger, stock-in, stock-out, adjustment and audit tables are protected by database triggers that refuse UPDATE and DELETE.
 
 **Data integrity:** every write runs in one SQLite transaction (all-or-nothing). Form submissions carry a client

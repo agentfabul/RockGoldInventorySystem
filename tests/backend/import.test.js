@@ -5,10 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const XLSX = require('xlsx-js-style');
-const { createEnv } = require('./helpers');
-const connection = require('../main/db/connection');
-const auth = require('../main/services/auth');
-const importSvc = require('../main/services/import');
+const { createEnv } = require('../helpers');
+const connection = require('../../backend/db/connection');
+const auth = require('../../backend/services/auth');
+const importSvc = require('../../backend/services/import');
 
 /** Builds a workbook laid out exactly like the Google Sheets version's export. */
 function sampleExport() {

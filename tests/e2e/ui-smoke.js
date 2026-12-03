@@ -21,7 +21,7 @@ let blocked = 0;
 const origWarn = console.warn;
 console.warn = (...a) => { if (String(a[0]).includes('[security] blocked request')) { blocked++; problems.push(`network request blocked: ${a[1]}`); } origWarn(...a); };
 
-require('../../main/main.js');
+require('../../electron/main.js');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

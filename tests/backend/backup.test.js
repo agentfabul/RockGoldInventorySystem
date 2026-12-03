@@ -4,9 +4,9 @@ const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { createEnv } = require('./helpers');
-const backup = require('../main/services/backup');
-const connection = require('../main/db/connection');
+const { createEnv } = require('../helpers');
+const backup = require('../../backend/services/backup');
+const connection = require('../../backend/db/connection');
 
 function balances(db) {
   return db.prepare('SELECT item_id, SUM(remaining_quantity) b FROM batches GROUP BY item_id ORDER BY item_id').all();

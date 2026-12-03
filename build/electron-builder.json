@@ -7,8 +7,9 @@
     "buildResources": "build"
   },
   "files": [
-    "main/**/*",
-    "renderer/**/*",
+    "electron/**/*",
+    "backend/**/*",
+    "frontend/**/*",
     "package.json",
     "!**/*.map",
     "!node_modules/better-sqlite3/{src,deps,docs,benchmark,test}/**",
