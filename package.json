@@ -12,6 +12,7 @@
     "xlsx-js-style": "^1.2.0"
   },
   "devDependencies": {
+    "agent-office": "github:agentfabul/agent-office",
     "bootstrap": "^5.3.9",
     "bootstrap-icons": "^1.13.2",
     "chart.js": "^4.6.2",
