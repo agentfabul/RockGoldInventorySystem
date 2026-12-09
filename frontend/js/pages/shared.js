@@ -102,6 +102,8 @@
       const it = d.item;
       const s = d.summary;
       const admin = App.isAdmin();
+      // Adjustments were retired; records made before that still show here, read-only.
+      const oldAdj = d.adjustments || [];
       const tbl = (cols, rows, empty) => (rows.length ? `<div class="table-wrap" style="max-height:340px"><table class="table table-sm"><thead><tr>${cols.map((c) => `<th class="${c.num ? 'num' : ''}">${c.l}</th>`).join('')}</tr></thead>
         <tbody>${rows.map((r) => `<tr>${cols.map((c) => `<td class="${c.num ? 'num' : ''}">${c.v(r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : UI.emptyState('inbox', empty));
       const m = UI.modal({
@@ -120,7 +122,7 @@
             <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#dt-batches" type="button">Batches (${d.batches.length})</button></li>
             <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dt-purch" type="button">Purchases (${d.purchases.length})</button></li>
             <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dt-cons" type="button">${App.t('Consumption')} (${d.consumption.length})</button></li>
-            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dt-adj" type="button">Adjustments (${d.adjustments.length})</button></li>
+            ${oldAdj.length ? `<li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dt-adj" type="button">Past adjustments (${oldAdj.length})</button></li>` : ''}
             <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#dt-hist" type="button">Transaction history (${d.history.length})</button></li>
           </ul>
           <div class="tab-content">
@@ -138,9 +140,9 @@
               { l: 'Date', v: (r) => UI.date(r.consumption_date) }, { l: 'Txn', v: (r) => `<span class="mono">${h(r.transaction_id)}</span>` }, { l: 'Batch', v: (r) => `<span class="mono">${h(r.batch_id)}</span>` },
               { l: 'Qty', num: true, v: (r) => UI.qty(r.quantity_used) }, { l: 'Unit cost', num: true, v: (r) => UI.money(r.unit_cost) }, ...(App.isWarehouse() ? [{ l: 'Issued to', v: (r) => h(r.issued_to) }] : []),
               { l: 'Purpose', v: (r) => h(r.purpose) }, { l: 'By', v: (r) => h(r.recorded_by) }], d.consumption, App.isWarehouse() ? 'Nothing issued yet' : 'No consumption recorded')}</div>
-            <div class="tab-pane fade" id="dt-adj">${tbl([
+            ${oldAdj.length ? `<div class="tab-pane fade" id="dt-adj">${tbl([
               { l: 'Date', v: (r) => UI.date(r.date) }, { l: 'ID', v: (r) => `<span class="mono">${h(r.adjustment_id)}</span>` }, { l: 'Type', v: (r) => h(r.adjustment_type) },
-              { l: 'Direction', v: (r) => h(r.direction) }, { l: 'Qty', num: true, v: (r) => UI.qty(r.quantity) }, { l: 'Reason', v: (r) => h(r.reason) }, { l: 'By', v: (r) => h(r.recorded_by) }], d.adjustments, 'No adjustments')}</div>
+              { l: 'Direction', v: (r) => h(r.direction) }, { l: 'Qty', num: true, v: (r) => UI.qty(r.quantity) }, { l: 'Reason', v: (r) => h(r.reason) }, { l: 'By', v: (r) => h(r.recorded_by) }], oldAdj, 'No adjustments')}</div>` : ''}
             <div class="tab-pane fade" id="dt-hist">${tbl([
               { l: 'Date', v: (r) => UI.date(r.date) }, { l: 'Txn', v: (r) => `<span class="mono">${h(r.transaction_id)}</span>` }, { l: 'Type', v: (r) => UI.txnPill(r.transaction_type) },
               { l: 'Qty', num: true, v: (r) => UI.qty(r.quantity) }, { l: 'Previous', num: true, v: (r) => UI.qty(r.previous_balance) }, { l: 'New', num: true, v: (r) => UI.qty(r.new_balance) },
@@ -149,8 +151,7 @@
         footer: `<div class="me-auto d-flex gap-2 flex-wrap">
             ${it.status === 'ACTIVE' ? `<button class="btn btn-sm btn-op-additional" data-act="additional"><i class="bi bi-plus-circle me-1"></i>Additional Stock</button>
             <button class="btn btn-sm btn-op-out" data-act="stockout" ${s.available > 0 ? '' : 'disabled'}><i class="bi bi-box-arrow-up me-1"></i>Stock Out</button>` : ''}
-            ${admin ? `<button class="btn btn-sm btn-op-adjust" data-act="adjust"><i class="bi bi-sliders me-1"></i>Adjust</button>
-            <button class="btn btn-sm btn-outline-secondary" data-act="edit"><i class="bi bi-pencil me-1"></i>Edit details</button>` : ''}
+            ${admin ? `<button class="btn btn-sm btn-outline-secondary" data-act="edit"><i class="bi bi-pencil me-1"></i>Edit details</button>` : ''}
             <button class="btn btn-sm btn-outline-secondary" data-act="history"><i class="bi bi-journal-text me-1"></i>All transactions</button>
           </div><button class="btn btn-light" data-bs-dismiss="modal">Close</button>`
       });
@@ -161,7 +162,6 @@
         const act = b.dataset.act;
         if (act === 'additional') App.go('additional', { item: it.item_id });
         else if (act === 'stockout') App.go('stockout', { item: it.item_id });
-        else if (act === 'adjust') Adjustments.open(it.item_id);
         else if (act === 'edit') this.editItem(it.item_id);
         else if (act === 'history') App.go('transactions', { item: it.item_id });
       });

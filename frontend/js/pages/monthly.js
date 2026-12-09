@@ -10,6 +10,8 @@
       const [m, hist] = await Promise.all([API.call('monthly.get', { month, year }), API.call('monthly.history')]);
       const admin = App.isAdmin();
       const t = m.totals;
+      // Adjustments were retired; their columns only appear for months that still have old adjustment movement.
+      const hasAdj = m.rows.some((r) => Number(r.adj_in || 0) !== 0 || Number(r.adj_out || 0) !== 0);
       el.innerHTML = `
         <div class="row g-3">
           <div class="col-xl-9">
@@ -24,7 +26,7 @@
                   <button class="btn btn-sm btn-outline-secondary" id="mm-report"><i class="bi bi-file-earmark-bar-graph me-1"></i>Report</button>
                 </div>
               </div>
-              <div class="panel-b border-bottom bg-cream py-2 small"><strong>Ending</strong> = Beginning + Initial + Additional − Stock Out + Adjustment In − Adjustment Out.
+              <div class="panel-b border-bottom bg-cream py-2 small"><strong>Ending</strong> = Beginning + Initial + Additional − Stock Out${hasAdj ? ' + Adjustment In − Adjustment Out (past adjustments)' : ''}.
                 Beginning equals the previous month's ending. "Initial" counts Initial Stock and New Item Registration once.</div>
               <div class="panel-b p0" id="mm-table"></div>
             </div>
@@ -49,15 +51,15 @@
         { key: 'initial', label: 'Initial', num: true, render: (r) => UI.qty(r.initial) },
         { key: 'additional', label: 'Additional', num: true, render: (r) => UI.qty(r.additional) },
         { key: 'stock_out', label: 'Stock Out', num: true, render: (r) => UI.qty(r.stock_out) },
-        { key: 'adj_in', label: 'Adj In', num: true, render: (r) => UI.qty(r.adj_in) },
-        { key: 'adj_out', label: 'Adj Out', num: true, render: (r) => UI.qty(r.adj_out) },
+        ...(hasAdj ? [{ key: 'adj_in', label: 'Adj In', num: true, render: (r) => UI.qty(r.adj_in) },
+          { key: 'adj_out', label: 'Adj Out', num: true, render: (r) => UI.qty(r.adj_out) }] : []),
         { key: 'ending', label: 'Ending', num: true, render: (r) => `<strong>${UI.qty(r.ending)}</strong>` },
         { key: 'purchase_cost', label: 'Purchase cost', num: true, render: (r) => UI.money(r.purchase_cost) },
         { key: 'consumption_cost', label: App.isWarehouse() ? 'Issued cost' : 'Consumption cost', num: true, render: (r) => UI.money(r.consumption_cost) }
       ], {
         rows: m.rows, initialSort: 'item_name', pageSize: 50,
         empty: UI.emptyState('calendar-x', 'No balances or movements in this month'),
-        footerRow: (rows) => `<tr><td colspan="9">Total (${rows.length} items)</td><td class="num">${UI.money(rows.reduce((a, r) => a + r.purchase_cost, 0))}</td><td class="num">${UI.money(rows.reduce((a, r) => a + r.consumption_cost, 0))}</td></tr>`
+        footerRow: (rows) => `<tr><td colspan="${hasAdj ? 9 : 7}">Total (${rows.length} items)</td><td class="num">${UI.money(rows.reduce((a, r) => a + r.purchase_cost, 0))}</td><td class="num">${UI.money(rows.reduce((a, r) => a + r.consumption_cost, 0))}</td></tr>`
       });
       el.querySelector('#mm-q').addEventListener('input', (e) => {
         const q = e.target.value.trim().toLowerCase();

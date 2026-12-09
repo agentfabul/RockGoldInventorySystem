@@ -16,9 +16,6 @@ const OUT_TYPES = [TXN.STOCK_OUT, TXN.ADJ_OUT];
 /** stock_type values on stock_in / purchase_details rows. */
 const STOCK_TYPE = { INITIAL: 'INITIAL', ADDITIONAL: 'ADDITIONAL', NEW_ITEM: 'NEW_ITEM' };
 
-const ADJUSTMENT_TYPES = ['Spoiled', 'Expired', 'Damaged', 'Lost', 'Physical Count Correction', 'Other'];
-const DECREASE_ONLY_TYPES = ['Spoiled', 'Expired', 'Damaged', 'Lost'];
-
 /** STAFF = canteen staff, WAREHOUSE_STAFF = warehouse staff, ADMIN = both sites. */
 const ROLES = { ADMIN: 'ADMIN', STAFF: 'STAFF', WAREHOUSE_STAFF: 'WAREHOUSE_STAFF' };
 const ROLE_LABELS = { ADMIN: 'Administrator', STAFF: 'Canteen Staff', WAREHOUSE_STAFF: 'Warehouse Staff' };
@@ -50,7 +47,7 @@ const DEFAULT_SETTINGS = {
   CURRENCY_SYMBOL: ['₱', 'text', 'Currency symbol'],
   EXPIRY_WARNING_DAYS: ['7', 'int', 'Days before expiry to flag EXPIRING SOON'],
   EXPIRY_NOTICE_DAYS: ['30', 'int', 'Days before expiry to include in report expiration summaries'],
-  BLOCK_EXPIRED_CONSUMPTION: ['TRUE', 'bool', 'Exclude expired batches from Stock Out (discard them with an Expired adjustment)'],
+  BLOCK_EXPIRED_CONSUMPTION: ['TRUE', 'bool', 'Exclude expired batches from Stock Out'],
   ALLOW_FUTURE_DATES: ['FALSE', 'bool', 'Allow transactions dated after today'],
   IDLE_LOCK_MINUTES: ['15', 'int', 'Minutes of inactivity before the app locks and returns to the login screen'],
   PREPARED_BY: ['', 'text', 'Report signatory: Prepared By'],
@@ -61,7 +58,7 @@ const DEFAULT_SETTINGS = {
 const LOCKOUT = { MAX_ATTEMPTS: 5, MINUTES: 15 };
 
 module.exports = {
-  TXN, TXN_TYPES, IN_TYPES, OUT_TYPES, STOCK_TYPE, ADJUSTMENT_TYPES, DECREASE_ONLY_TYPES, ROLES, ROLE_LABELS,
+  TXN, TXN_TYPES, IN_TYPES, OUT_TYPES, STOCK_TYPE, ROLES, ROLE_LABELS,
   SITES, SITE_LIST, ROLE_SITE, WAREHOUSE_DEFAULT_CATEGORIES,
   DEFAULT_CATEGORIES, DEFAULT_UNITS, DEFAULT_SUPPLIER, DEFAULT_SETTINGS, LOCKOUT
 };

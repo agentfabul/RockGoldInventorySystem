@@ -126,10 +126,144 @@ function completeSetup(db, p = {}) {
 }
 
 /* ------------------------------------------------------------------ login */
-function login(db, p = {}) {
+function lockedMessage(u) {
+  const mins = Math.max(1, Math.ceil((new Date(u.locked_until.replace(' ', 'T')) - clock.now()) / 60000));
+  return `This account is locked after too many failed attempts. Try again in ${mins} minute${mins === 1 ? '' : 's'} or ask an administrator to unlock it.`;
+}
+
+/**
+ * Counts a wrong password toward the lockout (shared by login and re-authentication).
+ * Returns the attempt number; at the limit it locks the account and throws ACCOUNT_LOCKED.
+ */
+function recordFailedAttempt(db, u) {
+  const attempts = (u.locked_until ? 0 : u.failed_attempts) + 1;
+  if (attempts >= LOCKOUT.MAX_ATTEMPTS) {
+    const until = fmtStamp(new Date(clock.now().getTime() + LOCKOUT.MINUTES * 60000));
+    db.prepare('UPDATE users SET failed_attempts = ?, locked_until = ? WHERE user_id = ?').run(attempts, until, u.user_id);
+    audit.log(db, u, 'ACCOUNT_LOCKED', 'USERS', u.user_id, `${attempts} failed attempts; locked until ${until}`);
+    fail('ACCOUNT_LOCKED', `Too many failed attempts. The account is locked for ${LOCKOUT.MINUTES} minutes.`);
+  }
+  db.prepare('UPDATE users SET failed_attempts = ?, locked_until = NULL WHERE user_id = ?').run(attempts, u.user_id);
+  return attempts;
+}
+
+/* ---------------------------------------------- remote (LAN) password limits */
+// Wrong passwords sent by another PC (opts.remote = { ip }, set by the router for LAN requests) are
+// counted in memory per (username, IP) and never on the account. So a LAN client cannot lock anyone
+// out of signing in at the server PC, and an unknown username gets exactly the same answers as a
+// real one (no "N attempts left"), so the answers do not reveal which accounts exist.
+// Local sign-in keeps the account lockout and the attempts-left hint.
+const remoteFailures = new Map(); // key -> { count, last (ms), blockedUntil (ms) }
+const REMOTE_MAX_ENTRIES = 10000;
+
+function remoteOf(opts) {
+  const r = opts && opts.remote;
+  return r && typeof r === 'object' ? r : null;
+}
+function remoteKey(username, remote) {
+  return `${String(username).toLowerCase()}\n${String(remote.ip || '')}`;
+}
+function remoteBlockMessage(mins) {
+  return `Too many failed attempts from this PC. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`;
+}
+/** Throws TOO_MANY_ATTEMPTS while this (username, IP) is blocked. */
+function checkRemoteBlock(key) {
+  const e = remoteFailures.get(key);
+  if (!e || !e.blockedUntil) return;
+  const left = e.blockedUntil - clock.now().getTime();
+  if (left <= 0) { remoteFailures.delete(key); return; }
+  fail('TOO_MANY_ATTEMPTS', remoteBlockMessage(Math.max(1, Math.ceil(left / 60000))));
+}
+function pruneRemoteFailures(now) {
+  for (const [k, e] of remoteFailures) {
+    if (remoteFailures.size < REMOTE_MAX_ENTRIES) return;
+    if (!(e.blockedUntil > now)) remoteFailures.delete(k);
+  }
+  // Still full of active blocks: drop the oldest.
+  while (remoteFailures.size >= REMOTE_MAX_ENTRIES) remoteFailures.delete(remoteFailures.keys().next().value);
+}
+/** Counts one wrong password from another PC; at the limit blocks that (username, IP) and throws. */
+function recordRemoteFailure(db, key, who) {
+  const now = clock.now().getTime();
+  let e = remoteFailures.get(key);
+  if (!e || now - e.last > LOCKOUT.MINUTES * 60000) e = { count: 0, last: now, blockedUntil: 0 };
+  e.count += 1;
+  e.last = now;
+  if (!remoteFailures.has(key)) pruneRemoteFailures(now);
+  remoteFailures.set(key, e);
+  if (e.count >= LOCKOUT.MAX_ATTEMPTS) {
+    e.blockedUntil = now + LOCKOUT.MINUTES * 60000;
+    audit.log(db, who, 'REMOTE_SIGNIN_BLOCKED', 'USERS', '', `${e.count} wrong passwords from this PC; blocked for ${LOCKOUT.MINUTES} minutes`);
+    fail('TOO_MANY_ATTEMPTS', remoteBlockMessage(LOCKOUT.MINUTES));
+  }
+}
+function clearRemoteFailures() { remoteFailures.clear(); }
+
+/**
+ * Re-authentication for dangerous actions: the signed-in user types their current password.
+ * A wrong password counts toward the same lockout as login. A locked account is refused.
+ * The current session is not ended; the lock only blocks new sign-ins and further confirmations.
+ * Must not run inside a transaction that may roll back, or the failed attempt would be lost.
+ * opts.remote: the request came from another PC; failures count per (user, IP) instead.
+ */
+function confirmPassword(db, user, password, opts = {}) {
+  const remote = remoteOf(opts);
+  const u = db.prepare('SELECT * FROM users WHERE user_id = ?').get(user.user_id);
+  if (!u) fail('SESSION_EXPIRED', 'Your account is no longer active. Please contact an administrator.');
+  const key = remote ? remoteKey(u.username, remote) : null;
+  if (key) checkRemoteBlock(key);
+  if (u.locked_until && u.locked_until > nowStamp()) fail('ACCOUNT_LOCKED', lockedMessage(u));
+  if (typeof password !== 'string' || !password) fail('VALIDATION', 'Enter your password to confirm.');
+  if (!verifyPassword(password, u.password_hash)) {
+    if (key) {
+      recordRemoteFailure(db, key, u);
+      fail('AUTH_FAILED', 'The password is incorrect.');
+    }
+    const attempts = recordFailedAttempt(db, u);
+    fail('AUTH_FAILED', `The password is incorrect. ${LOCKOUT.MAX_ATTEMPTS - attempts} attempt(s) left before the account is locked.`);
+  }
+  if (key) remoteFailures.delete(key);
+  if (u.failed_attempts || u.locked_until) db.prepare('UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE user_id = ?').run(u.user_id);
+  return true;
+}
+
+/** Sign-in from another PC (see "remote password limits" above). */
+function remoteLogin(db, username, password, remote) {
+  const key = remoteKey(username, remote);
+  checkRemoteBlock(key);
+  const u = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+  // Always one scrypt check, so known and unknown usernames take the same time.
+  const passwordOk = verifyPassword(password, u ? u.password_hash : DUMMY_HASH) && !!u;
+  if (!passwordOk) {
+    const who = u || username.slice(0, 80);
+    audit.log(db, who, 'LOGIN_FAILED', 'USERS', u ? u.user_id : '', u ? 'Wrong password (from another PC)' : 'Unknown username (from another PC)');
+    recordRemoteFailure(db, key, who);
+    fail('AUTH_FAILED', 'Invalid username or password.');
+  }
+  remoteFailures.delete(key);
+  // Only someone who knows the password learns that the account is locked or deactivated.
+  if (u.locked_until && u.locked_until > nowStamp()) fail('ACCOUNT_LOCKED', lockedMessage(u));
+  return finishLogin(db, u);
+}
+
+function finishLogin(db, u) {
+  if (u.status !== 'ACTIVE') {
+    audit.log(db, u, 'LOGIN_FAILED', 'USERS', u.user_id, 'Account deactivated');
+    fail('ACCOUNT_INACTIVE', 'This account has been deactivated. Please contact an administrator.');
+  }
+  db.prepare('UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login = ? WHERE user_id = ?').run(nowStamp(), u.user_id);
+  audit.log(db, u, 'LOGIN', 'USERS', u.user_id, '');
+  const fresh = db.prepare('SELECT * FROM users WHERE user_id = ?').get(u.user_id);
+  return { token: createSession(u.user_id), user: publicUser(fresh) };
+}
+
+/** opts.remote = { ip }: the sign-in came from another PC over the LAN. */
+function login(db, p = {}, opts = {}) {
   const username = String(p.username || '').trim().toLowerCase();
   const password = typeof p.password === 'string' ? p.password : '';
   if (!username || !password) fail('VALIDATION', 'Enter your username and password.');
+  const remote = remoteOf(opts);
+  if (remote) return remoteLogin(db, username, password, remote);
   const u = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
   if (!u) {
     verifyPassword(password, DUMMY_HASH);
@@ -137,30 +271,13 @@ function login(db, p = {}) {
     fail('AUTH_FAILED', 'Invalid username or password.');
   }
   const ts = nowStamp();
-  if (u.locked_until && u.locked_until > ts) {
-    const mins = Math.max(1, Math.ceil((new Date(u.locked_until.replace(' ', 'T')) - clock.now()) / 60000));
-    fail('ACCOUNT_LOCKED', `This account is locked after too many failed attempts. Try again in ${mins} minute${mins === 1 ? '' : 's'} or ask an administrator to unlock it.`);
-  }
+  if (u.locked_until && u.locked_until > ts) fail('ACCOUNT_LOCKED', lockedMessage(u));
   if (!verifyPassword(password, u.password_hash)) {
-    const attempts = (u.locked_until ? 0 : u.failed_attempts) + 1;
-    if (attempts >= LOCKOUT.MAX_ATTEMPTS) {
-      const until = fmtStamp(new Date(clock.now().getTime() + LOCKOUT.MINUTES * 60000));
-      db.prepare('UPDATE users SET failed_attempts = ?, locked_until = ? WHERE user_id = ?').run(attempts, until, u.user_id);
-      audit.log(db, u, 'ACCOUNT_LOCKED', 'USERS', u.user_id, `${attempts} failed attempts; locked until ${until}`);
-      fail('ACCOUNT_LOCKED', `Too many failed attempts. The account is locked for ${LOCKOUT.MINUTES} minutes.`);
-    }
-    db.prepare('UPDATE users SET failed_attempts = ?, locked_until = NULL WHERE user_id = ?').run(attempts, u.user_id);
+    const attempts = recordFailedAttempt(db, u);
     audit.log(db, u, 'LOGIN_FAILED', 'USERS', u.user_id, `Wrong password (attempt ${attempts} of ${LOCKOUT.MAX_ATTEMPTS})`);
     fail('AUTH_FAILED', `Invalid username or password. ${LOCKOUT.MAX_ATTEMPTS - attempts} attempt(s) left before the account is locked.`);
   }
-  if (u.status !== 'ACTIVE') {
-    audit.log(db, u, 'LOGIN_FAILED', 'USERS', u.user_id, 'Account deactivated');
-    fail('ACCOUNT_INACTIVE', 'This account has been deactivated. Please contact an administrator.');
-  }
-  db.prepare('UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login = ? WHERE user_id = ?').run(ts, u.user_id);
-  audit.log(db, u, 'LOGIN', 'USERS', u.user_id, '');
-  const fresh = db.prepare('SELECT * FROM users WHERE user_id = ?').get(u.user_id);
-  return { token: createSession(u.user_id), user: publicUser(fresh) };
+  return finishLogin(db, u);
 }
 
 function logout(db, token, reason = 'LOGOUT') {
@@ -276,6 +393,6 @@ function deleteUser(ctx, p = {}) {
 
 module.exports = {
   hashPassword, verifyPassword, validatePassword, publicUser, authenticate, createSession, revokeUserSessions,
-  clearSessions, sessions, setupStatus, completeSetup, login, logout, changePassword,
+  clearSessions, clearRemoteFailures, sessions, setupStatus, completeSetup, login, logout, changePassword, confirmPassword,
   listUsers, createUser, updateUser, resetPassword, unlockUser, deleteUser, today
 };

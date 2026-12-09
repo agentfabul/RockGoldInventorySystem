@@ -1,12 +1,13 @@
 # RockGold Inventory (Offline)
 
-*Formerly "Canteen Stock". Renamed in version 1.2.0; see [Updating](#9-updating-to-a-new-version-without-losing-data).*
+*Formerly "Canteen Stock". Renamed in version 1.2.0; see [Updating](#10-updating-to-a-new-version-without-losing-data).*
 
 An offline Windows desktop application for **canteen and warehouse** inventory management.
 It works without internet, Google accounts or cloud services. All data is stored on
 the computer in a local SQLite database, and you can back it up to a USB drive.
 
-- **Platform:** Windows 10/11, 64-bit, single PC
+- **Platform:** Windows 10/11, 64-bit. One PC on its own, or several PCs on one office network
+  sharing the data of one server PC ([LAN mode](#9-setting-up-lan-mode-several-pcs))
 - **Stack:** Electron 45, Node.js main process, SQLite (better-sqlite3, WAL, foreign keys on),
   Bootstrap 5, Bootstrap Icons and Chart.js. All of them are bundled, with no CDN.
 - **Exports:** PDF (Electron `printToPDF`) and Excel `.xlsx` with 9 worksheets (xlsx-js-style)
@@ -22,9 +23,10 @@ the computer in a local SQLite database, and you can back it up to a USB drive.
 6. [Backup and restore](#6-backup-and-restore)
 7. [Moving to a new PC](#7-moving-to-a-new-pc)
 8. [Importing from the Google Sheets version](#8-importing-from-the-google-sheets-version)
-9. [Updating to a new version without losing data](#9-updating-to-a-new-version-without-losing-data)
-10. [Troubleshooting](#10-troubleshooting)
-11. [For developers](#11-for-developers)
+9. [Setting up LAN mode (several PCs)](#9-setting-up-lan-mode-several-pcs)
+10. [Updating to a new version without losing data](#10-updating-to-a-new-version-without-losing-data)
+11. [Troubleshooting](#11-troubleshooting)
+12. [For developers](#12-for-developers)
 
 ---
 
@@ -39,7 +41,7 @@ You get two files from `dist/`:
 
 1. Double-click `RockGoldInventory-Setup-x.y.z.exe`.
 2. If Windows SmartScreen shows **"Windows protected your PC"**, click **More info → Run anyway**.
-   This message appears because the build is not code-signed. See [Troubleshooting](#10-troubleshooting).
+   This message appears because the build is not code-signed. See [Troubleshooting](#11-troubleshooting).
 3. Choose the install folder, or keep the default, and finish. Open **RockGold Inventory** from the Desktop or the Start Menu.
 
 ## 2. First-run setup
@@ -205,13 +207,71 @@ inventory selected in the sidebar (shown at the top of the import tab). A simple
 *Item Name*, *Unit*, *Quantity* and optionally *Section* (or *Category*) and *Unit Cost*.
 Rows without a section go to "Unassigned"; rows without a cost are valued at 0.
 
-## 9. Updating to a new version without losing data
+## 9. Setting up LAN mode (several PCs)
+
+From version 1.3.0, several PCs on the same office network can share one inventory. One PC is the **server**.
+It keeps the database and works normally. The other PCs are **clients**. They use the server's data and keep
+nothing locally. Without this setup every PC works offline with its own data, as before.
+**All PCs must run the same version** (for example 1.3.x everywhere). The design is in
+[docs/adr/0004-lan-mode.md](docs/adr/0004-lan-mode.md).
+
+**The server PC**
+1. Choose a PC that is on during working hours, and install RockGold Inventory with the **installer**, not the portable exe.
+2. **Give it a fixed IP address.** In the office router, add a **DHCP reservation** (often under LAN → DHCP →
+   Address reservation) for this PC. The clients save the IP, so it must not change.
+3. Make sure Windows treats the office network as **Private**: Settings → Network & internet → Wi-Fi or Ethernet →
+   Network profile type → **Private network**.
+4. Sign in as an administrator and go to **Settings → Network → Start LAN server**. Leave **Start automatically**
+   on, so the server starts whenever the app opens, even before anyone signs in. The Network tab shows the
+   server's IP address, port (default 4500; the installer's firewall rule covers port 4500 only, so a custom port needs the rule edited or the Windows prompt accepted), **pairing code** and **fingerprint**. You need them for each client.
+5. **Windows Firewall.** When the installer runs with admin rights (you chose *Anyone who uses this computer*,
+   or ran it as administrator), it adds the inbound rule **RockGold Inventory (LAN)** for **Private networks
+   only**. The default per-user install has no admin rights, so the rule is skipped and the install still
+   finishes. Windows then shows *"Windows Defender Firewall has blocked some features of this app"* the first
+   time the server starts. An administrator ticks **Private networks only** (never Public) and clicks **Allow access**.
+   - If someone clicked **Cancel**, Windows blocks the app. Go to Windows Security → Firewall & network protection →
+     **Allow an app through firewall** → Change settings, find RockGold Inventory and tick **Private** only.
+   - Or add the rule yourself in a Command Prompt opened **as administrator** (default install folder shown):
+     ```
+     netsh advfirewall firewall add rule name="RockGold Inventory (LAN)" dir=in action=allow program="%LOCALAPPDATA%\Programs\RockGold Inventory\RockGold Inventory.exe" protocol=TCP localport=4500 remoteip=localsubnet profile=private
+     ```
+6. **Keep the app open.** Clients can only work while RockGold Inventory is open on the server PC. Closing it
+   warns that clients will be disconnected. In Windows power settings, stop the PC from sleeping.
+
+**Client PCs**
+1. Install RockGold Inventory (installer or portable). Clients only connect out, so they need no firewall rule.
+2. On the login screen, or the first-run setup screen, click the **Connection** link
+   (*Connected to: This PC (offline)*) and choose **Connect to a LAN server**.
+3. Enter the server's IP address, the port and the **pairing code** from the server's Network tab, then click **Test connection**.
+4. **Check the fingerprint.** It must match the fingerprint on the server's Network tab exactly. If it does not,
+   do not save: another device is answering at that address.
+5. Save. The app reloads in client mode. Sign in with an account that exists **on the server**. The top bar shows `LAN · <server name>`.
+
+- The client's own offline data is not used or changed. **Connection → Offline (this PC)** brings it back.
+- If the server cannot be reached, a banner says so and nothing is saved. Check that the server PC is on and the app is open there.
+- After **New pairing code** on the server, or if the client reports that the server certificate changed,
+  connect each client again with the new code and fingerprint.
+
+**Backups in LAN mode**
+- All shared data is on the server PC, so backups are made there. Automatic backups run on the server, and
+  **Backup now…** and **Restore** are only available on the server, not on clients.
+- **Copy a backup to a USB drive from the server PC regularly** (see [section 6](#6-backup-and-restore)).
+- The pairing code and certificate (`%APPDATA%\RockGold Inventory\lan\`) are not included in backups, so restoring a backup does not change which PCs can connect.
+
+**Portable exe as the server:** it works, but the portable exe runs from a temporary folder that changes with
+every version. The installer's firewall rule doesn't cover it, so Windows asks again after each update. Use the
+installer on the server PC.
+
+## 10. Updating to a new version without losing data
 
 1. Make a backup to a USB drive first (Settings → Backup & Restore → Backup now…).
 2. Close the app and run the new `RockGoldInventory-Setup-x.y.z.exe`. It installs over the old version.
 3. Your data in `%APPDATA%\RockGold Inventory` is **not touched** by installing, updating or uninstalling.
    On first start the database is upgraded automatically through versioned migrations.
 4. If a backup was made by a newer version, an older version refuses to open it rather than damage it.
+5. **LAN mode:** update the server PC and every client PC to the same version. A client on a different version
+   is refused with *"Update RockGold Inventory on this PC and the server to the same version."*
+   Updating keeps the firewall rule, the LAN settings and each client's connection.
 
 **Upgrading from "Canteen Stock" (1.1.0 or older) to RockGold Inventory 1.2.0+**
 - The installer replaces Canteen Stock: one app, one shortcut, now called *RockGold Inventory*.
@@ -222,7 +282,7 @@ Rows without a section go to "Unassigned"; rows without a cost are valued at 0.
 - Old `.csbak` backups still restore normally.
 - If the copy fails, the app shows a message and stops without creating anything, so the next start tries again.
 
-## 10. Troubleshooting
+## 11. Troubleshooting
 
 | Problem | Solution |
 |---|---|
@@ -234,9 +294,10 @@ Rows without a section go to "Unassigned"; rows without a cost are valued at 0.
 | Numbers look wrong | Open **Settings → Diagnostics → Run check**. It compares the ledger with the batches for every item. |
 | The app does not start / shows "Database error" | Restart Windows, then try again. If the database is damaged, reinstall and restore the newest `.csbak` from `%APPDATA%\RockGold Inventory\backups`. |
 | Opening the app twice | Only one copy runs. Opening it again brings the existing window to the front. |
+| LAN client: "Cannot reach the server at …" | Check that the server PC is on, RockGold Inventory is open there and the LAN server is running (Settings → Network). Check the IP has not changed (DHCP reservation) and the firewall rule allows **Private** networks ([section 9](#9-setting-up-lan-mode-several-pcs)). Both PCs must be on the same network. |
 | Restore refused: "checksum mismatch" | The backup file is damaged (for example, the USB drive was removed while it was copying). Use another backup. |
 
-## 11. For developers
+## 12. For developers
 
 The code is split by layer. **To track down a bug, start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**,
 which maps each screen to its frontend file, API actions and backend service. Log bugs in [docs/BUGS.md](docs/BUGS.md).

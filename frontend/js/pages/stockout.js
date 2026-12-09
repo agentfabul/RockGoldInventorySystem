@@ -16,7 +16,7 @@
         : ['Breakfast service', 'Lunch service', 'Dinner service', 'Snacks / merienda', 'Staff meal', 'Catering order', 'Cleaning'];
       el.innerHTML = `
         <div class="op-header op-out"><i class="bi bi-box-arrow-up big"></i><div><h2>${App.t('Stock Out · Daily Consumption')}</h2>
-          <p>${wh ? 'Record supplies issued from the warehouse and who received them.' : 'Record ingredients and supplies used.'} Stock is drawn from the oldest batch first (FIFO) and can never go below zero.${blockExpired ? ' Expired batches are excluded — discard them with an "Expired" adjustment.' : ''}</p></div></div>
+          <p>${wh ? 'Record supplies issued from the warehouse and who received them.' : 'Record ingredients and supplies used.'} Stock is drawn from the oldest batch first (FIFO) and can never go below zero.${blockExpired ? ' Expired batches are excluded.' : ''}</p></div></div>
         <form class="panel" id="so-form" novalidate>
           <div class="panel-b hdr"><div class="row g-3">
             <div class="col-md-3"><label class="form-label req" for="so-date">${App.t('Consumption date')}</label><input type="date" class="form-control" id="so-date" name="consumptionDate" value="${UI.today()}" max="${maxDate}" required></div>

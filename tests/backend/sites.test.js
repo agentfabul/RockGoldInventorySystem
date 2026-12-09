@@ -127,7 +127,6 @@ describe('Canteen and warehouse sites', () => {
   });
 
   test('warehouse staff keep staff limits (admin-only actions refused)', async () => {
-    assert.equal((await whErr('adjustments.submit', { requestId: env.rid(), itemId: whBags })).code, 'FORBIDDEN');
     assert.equal((await whErr('monthly.close', { requestId: env.rid(), month: 11, year: 2026 })).code, 'FORBIDDEN');
     assert.equal((await whErr('users.list')).code, 'FORBIDDEN');
     assert.equal((await whErr('categories.create', { categoryName: 'X' })).code, 'FORBIDDEN');
@@ -181,7 +180,7 @@ describe('Canteen and warehouse sites', () => {
     assert.ok(r.masterlist.every((i) => ![canteenRice, canteenBags].includes(i.item_id)));
     assert.ok(r.ledger.every((t) => ![canteenRice, canteenBags].includes(t.item_id)));
     assert.equal(r.stockOut[0].issued_to, 'Canteen');
-    const html = (await whOk('reports.html', { month: 12, year: 2026 })).html;
+    const html = (await whOk('reports.html', { month: 12, year: 2026, contents: 'full' })).html;
     assert.match(html, /Warehouse Inventory Report/);
     assert.match(html, /Issued To/);
     assert.ok(!html.includes('Rice'), 'canteen item names never appear in the warehouse report');

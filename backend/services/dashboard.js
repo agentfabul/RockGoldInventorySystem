@@ -3,6 +3,8 @@
  * Dashboard figures — all computed from the database for the selected month.
  * Quantities in different units are never summed; cross-item figures use peso
  * values or counts.
+ * New adjustments can no longer be recorded; ADJUSTMENT IN/OUT ledger rows from older data
+ * still count in the stock-in/out value charts and the movement-by-type chart.
  */
 const { TXN, TXN_TYPES } = require('./constants');
 const { r2, r3, today, monthRange, shiftMonth, MONTH_NAMES } = require('./util');
@@ -22,7 +24,6 @@ function get(ctx, p = {}) {
   const additional = inRange(`SELECT COUNT(*) n, COALESCE(SUM(amount),0) v FROM transactions WHERE date BETWEEN ? AND ? AND transaction_type = ? AND item_id IN (SELECT item_id FROM items WHERE site = ?)`, TXN.ADDITIONAL);
   const consumption = inRange(`SELECT COUNT(*) n, COALESCE(SUM(amount),0) v FROM transactions WHERE date BETWEEN ? AND ? AND transaction_type = ? AND item_id IN (SELECT item_id FROM items WHERE site = ?)`, TXN.STOCK_OUT);
   const purchases = inRange(`SELECT COUNT(*) n, COALESCE(SUM(total_amount),0) v FROM purchases WHERE purchase_date BETWEEN ? AND ? AND site = ?`);
-  const adjustments = inRange(`SELECT COUNT(*) n FROM adjustments WHERE date BETWEEN ? AND ? AND item_id IN (SELECT item_id FROM items WHERE site = ?)`);
 
   const cards = {
     totalItems: rows.length,
@@ -36,8 +37,7 @@ function get(ctx, p = {}) {
     outOfStock: rows.filter((r) => r.flags.includes('OUT OF STOCK')).length,
     expiringSoon: rows.filter((r) => r.flags.includes('EXPIRING SOON')).length,
     expired: rows.filter((r) => r.flags.includes('EXPIRED')).length,
-    purchaseCount: purchases.n, purchaseExpense: r2(purchases.v),
-    adjustments: adjustments.n
+    purchaseCount: purchases.n, purchaseExpense: r2(purchases.v)
   };
 
   // 12-month series ending at the selected month
@@ -86,8 +86,6 @@ function get(ctx, p = {}) {
                                  WHERE p.purchase_date BETWEEN ? AND ? AND p.site = ? ORDER BY p.purchase_date DESC, p.purchase_id DESC LIMIT 8`).all(range.start, range.end, site),
     recentConsumption: db.prepare(`SELECT t.*, i.unit FROM transactions t JOIN items i ON i.item_id = t.item_id
                                    WHERE t.transaction_type = ? AND t.date BETWEEN ? AND ? AND i.site = ? ORDER BY t.date DESC, t.transaction_id DESC LIMIT 8`).all(TXN.STOCK_OUT, range.start, range.end, site),
-    recentAdjustments: db.prepare(`SELECT a.*, i.item_name, i.unit FROM adjustments a JOIN items i ON i.item_id = a.item_id
-                                   WHERE a.date BETWEEN ? AND ? AND i.site = ? ORDER BY a.date DESC, a.adjustment_id DESC LIMIT 8`).all(range.start, range.end, site),
     recentTransactions: db.prepare(`SELECT t.*, i.unit FROM transactions t JOIN items i ON i.item_id = t.item_id
                                     WHERE t.transaction_type != ? AND t.date BETWEEN ? AND ? AND i.site = ? ORDER BY t.timestamp DESC, t.transaction_id DESC LIMIT 10`).all(TXN.CLOSING, range.start, range.end, site),
     lowStock: rows.filter((r) => r.flags.includes('LOW STOCK') || r.flags.includes('OUT OF STOCK'))

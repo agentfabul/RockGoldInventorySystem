@@ -9,6 +9,7 @@
  * access: public | user | admin
  * write: run inside a transaction
  * idempotent: requires a client request ID; repeated IDs return the original result
+ * Over the LAN only the actions in REMOTE_ACTIONS (router.js) are reachable; see docs/adr/0004-lan-mode.md
  */
 const auth = require('../services/auth');
 const audit = require('../services/audit');
@@ -21,10 +22,10 @@ const initialStock = require('../services/initialStock');
 const additionalStock = require('../services/additionalStock');
 const newItem = require('../services/newItem');
 const stockOut = require('../services/stockOut');
-const adjustment = require('../services/adjustment');
 const monthly = require('../services/monthly');
 const dashboard = require('../services/dashboard');
 const report = require('../services/report');
+const excel = require('../services/excel');
 const purchase = require('../services/purchase');
 const importSvc = require('../services/import');
 
@@ -36,7 +37,7 @@ const actions = {
   // ---- setup & auth
   'setup.status': { access: PUBLIC, fn: (ctx) => auth.setupStatus(ctx.db) },
   'setup.complete': { access: PUBLIC, fn: (ctx, p) => auth.completeSetup(ctx.db, p) },
-  'auth.login': { access: PUBLIC, fn: (ctx, p) => auth.login(ctx.db, p) },
+  'auth.login': { access: PUBLIC, fn: (ctx, p) => auth.login(ctx.db, p, { remote: ctx.remote }) },
   'auth.logout': { access: USER, fn: (ctx) => auth.logout(ctx.db, ctx.token, 'LOGOUT') },
   'auth.lock': { access: USER, fn: (ctx) => auth.logout(ctx.db, ctx.token, 'LOCK') },
   'auth.ping': { access: USER, fn: () => ({ ok: true }) },
@@ -47,8 +48,7 @@ const actions = {
   'meta.constants': {
     access: USER,
     fn: (ctx) => ({
-      txnTypes: constants.TXN_TYPES, adjustmentTypes: constants.ADJUSTMENT_TYPES, decreaseOnly: constants.DECREASE_ONLY_TYPES,
-      units: constants.DEFAULT_UNITS, roles: Object.values(constants.ROLES), roleLabels: constants.ROLE_LABELS,
+      txnTypes: constants.TXN_TYPES, units: constants.DEFAULT_UNITS, roles: Object.values(constants.ROLES), roleLabels: constants.ROLE_LABELS,
       sites: constants.SITE_LIST, site: ctx.site
     })
   },
@@ -82,8 +82,6 @@ const actions = {
   'newItem.submit': { access: USER, write: true, idempotent: true, fn: newItem.submit },
   'stockOut.submit': { access: USER, write: true, idempotent: true, fn: stockOut.submit },
   'stockOut.recent': { access: USER, fn: stockOut.recent },
-  'adjustments.submit': { access: ADMIN, write: true, idempotent: true, fn: adjustment.submit },
-  'adjustments.list': { access: USER, fn: adjustment.list },
 
   // ---- monthly
   'monthly.get': { access: USER, fn: monthly.getMonth },
@@ -93,8 +91,10 @@ const actions = {
 
   // ---- dashboard & reports
   'dashboard.get': { access: USER, fn: dashboard.get },
-  'reports.data': { access: USER, fn: report.getData },
+  'reports.data': { access: USER, fn: report.data },
   'reports.html': { access: USER, fn: report.html },
+  'reports.excel': { access: USER, fn: excel.exportFile },
+  'reports.logExport': { access: USER, write: true, fn: report.logExport },
 
   // ---- administration
   'users.list': { access: ADMIN, fn: auth.listUsers },
@@ -103,6 +103,7 @@ const actions = {
   'users.resetPassword': { access: ADMIN, write: true, fn: auth.resetPassword },
   'users.unlock': { access: ADMIN, write: true, fn: auth.unlockUser },
   'users.delete': { access: ADMIN, write: true, fn: auth.deleteUser },
+  'import.preview': { access: ADMIN, fn: importSvc.previewUpload },
   'import.commit': { access: ADMIN, write: true, idempotent: true, fn: importSvc.commit },
   'audit.list': { access: ADMIN, fn: audit.list },
   'diagnostics.integrity': { access: ADMIN, fn: inventory.integrityCheck }

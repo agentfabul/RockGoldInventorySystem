@@ -207,6 +207,32 @@ function preview(ctx, { buffer, fileName }) {
   return result;
 }
 
+/** Largest workbook the import accepts (decoded size). */
+const MAX_FILE_BYTES = 30 * 1024 * 1024;
+const MAX_BASE64_CHARS = Math.ceil(MAX_FILE_BYTES / 3) * 4;
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+const TOO_LARGE = 'The file is too large (maximum 30 MB).';
+
+/**
+ * import.preview: the same preview as import.chooseFile, for a file the caller read itself
+ * (a LAN client reads it from its own disk). p: { fileName, base64 }.
+ */
+function previewUpload(ctx, p = {}) {
+  const name = str(p.fileName, 260, { label: 'File name', required: true });
+  const fileName = path.basename(name.replace(/\\/g, '/'));
+  if (!/\.xlsx?$/i.test(fileName)) fail('VALIDATION', 'Choose an Excel workbook (.xlsx or .xls).');
+  const b64 = p.base64;
+  if (typeof b64 !== 'string' || !b64) fail('VALIDATION', 'The file is empty.');
+  // Length check first, so an oversized upload is refused before it is scanned or decoded.
+  if (b64.length > MAX_BASE64_CHARS) fail('VALIDATION', TOO_LARGE);
+  // Buffer.from silently skips invalid characters, so check the encoding strictly.
+  if (b64.length % 4 !== 0 || !BASE64_RE.test(b64)) fail('VALIDATION', 'The file data is damaged (not valid base64). Please choose the file again.');
+  const buffer = Buffer.from(b64, 'base64');
+  if (!buffer.length) fail('VALIDATION', 'The file is empty.');
+  if (buffer.length > MAX_FILE_BYTES) fail('VALIDATION', TOO_LARGE);
+  return preview(ctx, { buffer, fileName });
+}
+
 /** Commits a previewed import. Runs inside the router's transaction (all-or-nothing). */
 function commit(ctx, p = {}) {
   const db = ctx.db;
@@ -280,4 +306,4 @@ function commit(ctx, p = {}) {
   return { itemsAdded, openingBalances: withQty.length, suppliersAdded, purchaseId, cutoverDate: cutover };
 }
 
-module.exports = { preview, commit, pending, cellDate, fmtDate };
+module.exports = { preview, previewUpload, commit, pending, cellDate, fmtDate, MAX_FILE_BYTES };

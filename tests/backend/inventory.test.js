@@ -98,43 +98,51 @@ describe('Inventory engine (specification scenario)', () => {
     assert.equal(env.balance(rice), 55);
   });
 
-  test('6. Adjustment: 2 kg spoiled → 53; spoiled "increase" rejected; staff blocked', async () => {
-    const adj = await env.ok('adjustments.submit', {
-      requestId: env.rid(), itemId: rice, adjustmentType: 'Spoiled', direction: 'DECREASE', quantity: 2,
-      reason: 'Weevils found in sack', date: '2026-12-13'
-    });
-    assert.equal(adj.newBalance, 53);
-    assert.equal(env.balance(rice), 53);
-    const e = await env.err('adjustments.submit', {
-      requestId: env.rid(), itemId: rice, adjustmentType: 'Spoiled', direction: 'INCREASE', quantity: 2, reason: 'x y z', date: '2026-12-13'
-    });
-    assert.match(e.message, /only decrease/);
-    const noReason = await env.err('adjustments.submit', {
-      requestId: env.rid(), itemId: rice, adjustmentType: 'Lost', direction: 'DECREASE', quantity: 1, reason: '', date: '2026-12-13'
-    });
-    assert.equal(noReason.code, 'VALIDATION');
-    const staff = await env.err('adjustments.submit', {
-      requestId: env.rid(), itemId: rice, adjustmentType: 'Lost', direction: 'DECREASE', quantity: 1, reason: 'Missing', date: '2026-12-13'
-    }, env.tokens.staff);
-    assert.equal(staff.code, 'FORBIDDEN');
-    assert.equal(env.balance(rice), 53);
+  test('6. Adjustments were removed: no actions to create or list them; nothing is written', async () => {
+    const before = env.db().prepare('SELECT (SELECT COUNT(*) FROM adjustments) a, (SELECT COUNT(*) FROM transactions) t').get();
+    for (const action of ['adjustments.submit', 'adjustments.list']) {
+      const e = await env.err(action, {
+        requestId: env.rid(), itemId: rice, adjustmentType: 'Spoiled', direction: 'DECREASE', quantity: 2, reason: 'Wet sack', date: '2026-12-13'
+      });
+      assert.equal(e.code, 'UNKNOWN_ACTION', action);
+    }
+    assert.deepEqual(env.db().prepare('SELECT (SELECT COUNT(*) FROM adjustments) a, (SELECT COUNT(*) FROM transactions) t').get(), before);
+    const meta = await env.ok('meta.constants');
+    assert.equal(meta.adjustmentTypes, undefined);
+    assert.equal(meta.decreaseOnly, undefined);
+    assert.ok(meta.txnTypes.includes('ADJUSTMENT IN') && meta.txnTypes.includes('ADJUSTMENT OUT'), 'old ledger rows keep their type labels');
   });
 
-  test('6b. Physical count correction derives direction; increase creates ADJUSTMENT batch at last price', async () => {
+  test('6b. Old ADJUSTMENT data still counts in balances and still displays', async () => {
+    // Rice: an adjustment recorded by an older version (2 kg spoiled) → 53.
+    const old = env.legacyAdjustment(rice, { quantity: 2, date: '2026-12-13', type: 'Spoiled', reason: 'Weevils found in sack' });
+    assert.equal(old.newBalance, 53);
+    assert.equal(env.balance(rice), 53);
+    // Flour: an old increase (count correction) created an ADJUSTMENT batch.
     const flour = (await env.initial([{ name: 'Flour', qty: 20, price: 40, cat: 'Baking Ingredients' }])).lines[0].itemId;
-    const up = await env.ok('adjustments.submit', {
-      requestId: env.rid(), itemId: flour, adjustmentType: 'Physical Count Correction', countedQuantity: 22, reason: 'Monthly count', date: '2026-12-14'
-    });
-    assert.equal(up.direction, 'INCREASE');
-    assert.equal(up.quantity, 2);
-    const b = env.batches(flour).find((x) => x.source === 'ADJUSTMENT');
-    assert.equal(b.unit_price, 40);
-    const down = await env.ok('adjustments.submit', {
-      requestId: env.rid(), itemId: flour, adjustmentType: 'Physical Count Correction', countedQuantity: 19.5, reason: 'Recount', date: '2026-12-14'
-    });
-    assert.equal(down.direction, 'DECREASE');
-    assert.equal(down.quantity, 2.5);
-    assert.equal(env.balance(flour), 19.5);
+    env.legacyAdjustment(flour, { quantity: 2, date: '2026-12-14', type: 'Physical Count Correction', direction: 'INCREASE' });
+    assert.equal(env.balance(flour), 22);
+    assert.equal(env.batches(flour).find((x) => x.source === 'ADJUSTMENT').unit_price, 40);
+    // FIFO stock out can draw from the old adjustment batch too.
+    assert.ok((await env.consume(flour, 21, { date: '2026-12-14' })).ok);
+    assert.equal(env.balance(flour), 1);
+    // Inventory list and monthly figures include the adjustments.
+    const riceRow = await env.itemByName('Rice');
+    assert.deepEqual([riceRow.adj_in, riceRow.adj_out, riceRow.adjustments, riceRow.available], [0, 2, -2, 53]);
+    const m = await env.ok('monthly.get', { month: 12, year: 2026 });
+    const fr = m.rows.find((r) => r.item_id === flour);
+    assert.deepEqual([fr.initial, fr.adj_in, fr.stock_out, fr.ending], [20, 2, 21, 1]);
+    // Item details and the transaction list still show them.
+    const d = await env.ok('inventory.details', { itemId: rice });
+    assert.equal(d.adjustments.length, 1);
+    assert.equal(d.adjustments[0].reason, 'Weevils found in sack');
+    const tl = await env.ok('transactions.list', { type: 'ADJUSTMENT OUT' });
+    assert.ok(tl.rows.some((r) => r.item_id === rice && r.quantity === 2));
+    const dash = await env.ok('dashboard.get', { month: 12, year: 2026 });
+    const adjOut = dash.charts.movementByType.find((x) => x.type === 'ADJUSTMENT OUT');
+    assert.equal(adjOut.counts[11], 1);
+    assert.equal(dash.lists.recentAdjustments, undefined);
+    assert.equal(dash.cards.adjustments, undefined);
   });
 
   test('7. FIFO: 50/25/15 batches, consume 60 → 0/15/15, DEPLETED kept, FIFO cost correct', async () => {
@@ -204,18 +212,16 @@ describe('Inventory engine (specification scenario)', () => {
     const okRes = await env.consume(eggs, 2, { date: '2026-12-15' });
     assert.ok(okRes.ok);
     assert.equal(okRes.data.lines[0].batches[0].batchId, env.batches(eggs)[1].batch_id, 'drawn from the non-expired batch');
-    // Discard via Expired adjustment (no batch chosen → only expired batches)
-    const adj = await env.ok('adjustments.submit', {
-      requestId: env.rid(), itemId: eggs, adjustmentType: 'Expired', direction: 'DECREASE', quantity: 30, reason: 'Past expiry date', date: '2026-12-15'
-    });
-    assert.equal(adj.newBalance, 10);
+    assert.deepEqual(env.batches(eggs).map((b) => b.remaining_quantity), [30, 10]);
+    // The error no longer points to the removed Expired adjustment.
+    const again = await env.consume(eggs, 11, { date: '2026-12-15' });
+    assert.match(again.error.message, /30 pcs is expired and cannot be used/);
+    assert.doesNotMatch(again.error.message, /adjustment/i);
+    // An expired batch discarded by an older version (Expired adjustment) clears the EXPIRED flag.
+    env.legacyAdjustment(eggs, { quantity: 30, date: '2026-12-15', type: 'Expired', onlyExpired: true });
     assert.deepEqual(env.batches(eggs).map((b) => b.remaining_quantity), [0, 10]);
     row = await env.itemByName('Eggs');
     assert.ok(!row.flags.includes('EXPIRED'));
-    const tooMuchExpired = await env.err('adjustments.submit', {
-      requestId: env.rid(), itemId: eggs, adjustmentType: 'Expired', direction: 'DECREASE', quantity: 1, reason: 'Past expiry', date: '2026-12-15'
-    });
-    assert.match(tooMuchExpired.message, /no expired batches/);
   });
 
   test('15. Ledger completeness: every movement has a transaction; ledger balance = batch balance', async () => {

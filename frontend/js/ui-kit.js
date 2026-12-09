@@ -301,6 +301,36 @@
     return { close, open };
   }
 
+  /**
+   * Copies text to the clipboard after a user click. The app denies web permissions, so
+   * navigator.clipboard may be refused; fall back to a temporary selection. Resolves true/false.
+   */
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(String(text)); return true; }
+    } catch (e) { /* fall back below */ }
+    const ta = document.createElement('textarea');
+    ta.value = String(text);
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    const prev = document.activeElement;
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    if (prev && typeof prev.focus === 'function') prev.focus();
+    return ok;
+  }
+
+  /** Certificate fingerprint in groups of four hex digits, e.g. "AB12 CD34 …". Returns escaped text. */
+  function fingerprint(fp) {
+    const hex = String(fp || '').replace(/[^0-9a-f]/gi, '').toUpperCase();
+    if (!hex) return '<span class="text-muted">—</span>';
+    if (hex.length < 16) return h(fp);
+    return `<span class="fp">${hex.match(/.{1,4}/g).map((g) => `<span>${g}</span>`).join(' ')}</span>`;
+  }
+
   /** Builds <option>s. */
   function options(list, valueKey, labelFn, selected, placeholder) {
     return (placeholder !== undefined ? `<option value="">${h(placeholder)}</option>` : '')
@@ -331,6 +361,6 @@
 
   window.UI = {
     h, MONTHS, money, qty, qtyUnit, date, today, round2, round3, rid, el, toast, error, modal, confirm, prompt, busy,
-    badge, flags, txnPill, emptyState, loading, dataTable, picker, options, formData, requireFields
+    badge, flags, txnPill, emptyState, loading, dataTable, picker, options, formData, requireFields, copyText, fingerprint
   };
 })();

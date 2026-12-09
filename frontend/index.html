@@ -22,8 +22,9 @@
         </div>
       </div>
       <div id="auth-body"></div>
+      <div class="auth-conn" id="auth-conn"></div>
     </div>
-    <div class="auth-foot">Works fully offline · Your data stays on this computer</div>
+    <div class="auth-foot" id="auth-foot">Works fully offline · Your data stays on this computer</div>
   </div>
 
   <!-- ============ Application shell ============ -->
@@ -61,6 +62,7 @@
             <i class="bi bi-search"></i>
             <input id="g-search" type="search" class="form-control form-control-sm" placeholder="Search items… (Ctrl+K)" aria-label="Search items">
           </div>
+          <div id="conn-badge" class="conn-badge-wrap"></div>
           <div class="dropdown">
             <button class="btn btn-icon position-relative" id="notif-btn" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-label="Notifications" aria-expanded="false">
               <i class="bi bi-bell"></i><span class="notif-dot d-none" id="notif-count">0</span>
@@ -86,6 +88,13 @@
     </div>
   </div>
 
+  <!-- LAN client: shown while the server PC cannot be reached (App.showServerDown) -->
+  <div id="conn-banner" class="conn-banner" role="status" aria-live="polite" hidden>
+    <i class="bi bi-wifi-off" aria-hidden="true"></i>
+    <div class="flex-grow-1" id="conn-banner-text"></div>
+    <button type="button" class="btn btn-sm btn-light" id="conn-retry" data-busy-text="Retrying…"><i class="bi bi-arrow-clockwise me-1"></i>Retry</button>
+  </div>
+
   <div id="modal-root"></div>
   <div class="toast-container position-fixed bottom-0 end-0 p-3" id="toast-root"></div>
   <div id="boot-loader" class="boot-loader"><div class="spinner-border text-success"></div></div>
@@ -100,7 +109,6 @@
   <script src="js/pages/inventory.js"></script>
   <script src="js/pages/stockin.js"></script>
   <script src="js/pages/stockout.js"></script>
-  <script src="js/pages/adjustments.js"></script>
   <script src="js/pages/availability.js"></script>
   <script src="js/pages/categories.js"></script>
   <script src="js/pages/suppliers.js"></script>

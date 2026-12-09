@@ -1,11 +1,14 @@
 'use strict';
 /**
- * Excel (.xlsx) export: 9 worksheets with styled headers, ₱ currency format,
- * real date cells, column widths, frozen header rows, filters and totals.
- * The layout matches the Canteen Stock (Google Sheets) export so files can be
- * re-imported.
+ * Excel (.xlsx) export with styled headers, ₱ currency format, real date cells,
+ * column widths, frozen header rows, filters and totals.
+ *   contents 'summary' (default): the Monthly Inventory Summary sheet only.
+ *   contents 'full': 8 worksheets (7 tabular sheets + Monthly Analytics).
+ * The full layout matches the Canteen Stock (Google Sheets) export so files can
+ * be re-imported (the importer reads "Item Masterlist" and "Supplier Directory").
  */
 const XLSX = require('xlsx-js-style');
+const report = require('./report');
 
 const HEADER_ROW = 3; // zero-based: rows 0-1 title/subtitle, row 2 blank, row 3 headers
 
@@ -15,7 +18,9 @@ function toDate(s) {
   return p.length === 3 ? new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]))) : String(s);
 }
 
-function buildWorkbook(d) {
+/** opts.contents: 'summary' (default) or 'full'. Validate user input with report.contentsOf first. */
+function buildWorkbook(d, opts = {}) {
+  const full = opts.contents === 'full';
   const sym = (d.currency || '₱').replace(/"/g, '');
   const PESO = `"${sym}"#,##0.00`;
   const QTY = '#,##0.###';
@@ -70,6 +75,7 @@ function buildWorkbook(d) {
     ['Stock Out', 'stock_out', 'q', 11], ['Adjustment In', 'adj_in', 'q', 12], ['Adjustment Out', 'adj_out', 'q', 13], ['Ending Stock', 'ending', 'q', 12],
     ['Purchase Cost', 'purchase_cost', 'm', 14], ['Consumption Cost (FIFO)', 'consumption_cost', 'm', 18]
   ], ['TOTAL', '', '', '', '', '', '', '', '', '', '', sumOf(d.summary, 'purchase_cost'), sumOf(d.summary, 'consumption_cost')]);
+  if (!full) return wb;
 
   sheet('Item Masterlist', 'Item Masterlist (current balances)', d.masterlist, [
     ['Item ID', 'item_id', 't', 11], ['Item Name', 'item_name', 't', 26], ['Category', 'category_name', 't', 20], ['Unit', 'unit', 't', 8],
@@ -94,13 +100,6 @@ function buildWorkbook(d) {
     ...(d.isWarehouse ? [['Issued To', 'issued_to', 't', 22]] : []), ['Purpose', 'purpose', 't', 24],
     ['Recorded By', 'recorded_by', 't', 16], ['Remarks', 'remarks', 't', 22]
   ], ['TOTAL', '', '', '', '', '', '', '', '', sumOf(d.stockOut, 'total_cost'), '', '', '', ...(d.isWarehouse ? [''] : [])]);
-
-  sheet('Inventory Adjustments', 'Inventory Adjustments', d.adjustments, [
-    ['Adjustment ID', 'adjustment_id', 't', 13], ['Date', 'date', 'd', 12], ['Item ID', 'item_id', 't', 11], ['Item Name', 'item_name', 't', 24],
-    ['Type', 'adjustment_type', 't', 22], ['Direction', 'direction', 't', 10], ['Quantity', 'quantity', 'q', 10], ['Unit', 'unit', 't', 8],
-    ['Value', 'amount', 'm', 12], ['Reason', 'reason', 't', 32], ['Batch ID', 'batch_ids', 't', 14], ['Transaction ID', 'transaction_id', 't', 14],
-    ['Recorded By', 'recorded_by', 't', 16], ['Remarks', 'remarks', 't', 22]
-  ], ['TOTAL', '', '', '', '', '', '', '', sumOf(d.adjustments, 'amount'), '', '', '', '', '']);
 
   sheet('Transaction History', 'Transaction History (ledger)', d.ledger, [
     ['Transaction ID', 'transaction_id', 't', 14], ['Date', 'date', 'd', 12], ['Item ID', 'item_id', 't', 11], ['Item Name', 'item_name', 't', 24],
@@ -170,12 +169,24 @@ function freezeHeaders(buf, sheetCount, ySplit) {
   return Buffer.from(CFB.write(zip, { fileType: 'zip', type: 'buffer', compression: true }));
 }
 
-/** Returns the .xlsx file as a Buffer. */
-function toBuffer(d) {
-  const wb = buildWorkbook(d);
+/** Returns the .xlsx file as a Buffer. opts.contents: 'summary' (default) or 'full'. */
+function toBuffer(d, opts = {}) {
+  const wb = buildWorkbook(d, opts);
   const raw = XLSX.write(wb, { bookType: 'xlsx', type: 'buffer', compression: true });
-  // Freeze the header row on the 8 tabular sheets (the analytics sheet is a stacked layout).
-  return freezeHeaders(raw, 8, HEADER_ROW + 1);
+  // Freeze the header row on the tabular sheets (Monthly Analytics, always last, is a stacked layout).
+  const tabular = wb.SheetNames.filter((n) => n !== 'Monthly Analytics').length;
+  return freezeHeaders(raw, tabular, HEADER_ROW + 1);
 }
 
-module.exports = { buildWorkbook, toBuffer, toDate };
+/**
+ * reports.excel: builds the workbook for the report params and returns it as base64 with its
+ * default file name, so a LAN client can save it locally. p: { ...report params, contents }.
+ */
+function exportFile(ctx, p = {}) {
+  const contents = report.contentsOf(p);
+  const d = report.getData(ctx, p);
+  report.auditRemoteRead(ctx, 'reports.excel', d.period, contents);
+  return { fileName: `${report.fileStem(d, contents)}.xlsx`, base64: toBuffer(d, { contents }).toString('base64') };
+}
+
+module.exports = { buildWorkbook, toBuffer, toDate, exportFile };

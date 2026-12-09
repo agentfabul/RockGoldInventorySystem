@@ -66,6 +66,9 @@ function open(file) {
     throw err;
   }
   migrate(conn);
+  // item_delete_allow is only filled inside an item purge transaction (services/itemPurge.js),
+  // so it must be empty at startup; clear anything left over so no history delete is ever allowed.
+  conn.prepare('DELETE FROM item_delete_allow').run();
   seed.run(conn);
   db = conn;
   dbFile = file;

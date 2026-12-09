@@ -1,10 +1,22 @@
 'use strict';
+const { AsyncLocalStorage } = require('async_hooks');
 const { nowStamp, str, intIn } = require('./util');
+
+// Set by the router while it runs a request that arrived over the LAN (ADR 0004), so every
+// entry written for that request records the client PC's IP address.
+const remoteScope = new AsyncLocalStorage();
+
+/** Runs fn with the LAN client IP attached to every audit entry it writes. */
+function withRemote(ip, fn) {
+  return remoteScope.run({ ip: String(ip || '').slice(0, 64) }, fn);
+}
 
 /** Appends an audit entry. `user` may be a user object or a plain name. */
 function log(db, user, action, entity, entityId, details) {
   const who = !user ? 'SYSTEM' : typeof user === 'string' ? user : `${user.full_name} (${user.username})`;
-  const text = typeof details === 'string' ? details : details ? JSON.stringify(details) : '';
+  let text = typeof details === 'string' ? details : details ? JSON.stringify(details) : '';
+  const remote = remoteScope.getStore();
+  if (remote && remote.ip) text = `[LAN ${remote.ip}]${text ? ` ${text}` : ''}`;
   db.prepare(`INSERT INTO audit_log(timestamp, user, action, entity, entity_id, details)
               VALUES (?,?,?,?,?,?)`).run(nowStamp(), who, action, entity || '', entityId || '', text.slice(0, 4000));
 }
@@ -30,4 +42,4 @@ function list(ctx, p = {}) {
   return { rows, total, page, pageSize: size };
 }
 
-module.exports = { log, list };
+module.exports = { log, list, withRemote };

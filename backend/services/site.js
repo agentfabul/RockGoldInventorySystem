@@ -8,7 +8,7 @@
  * - Administrators pick the site per request (payload.site); default CANTEEN.
  *
  * Every item belongs to one site (items.site). Batches, ledger rows, stock-in/out and
- * adjustments belong to the site of their item, so services filter through the item.
+ * (older) adjustment records belong to the site of their item, so services filter through the item.
  */
 const { SITES, SITE_LIST, ROLES, ROLE_SITE } = require('./constants');
 const { AppError } = require('./util');

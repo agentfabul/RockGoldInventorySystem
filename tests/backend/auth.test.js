@@ -58,7 +58,7 @@ describe('Authentication and roles', () => {
       ['users.list', {}], ['users.create', { fullName: 'X', username: 'xx1', role: 'ADMIN', password: 'Abcdefg1' }],
       ['settings.save', { CANTEEN_NAME: 'Hacked' }], ['categories.create', { categoryName: 'Hack' }],
       ['inventory.update', { itemId: 'ITM-00001' }], ['audit.list', {}], ['monthly.close', { requestId: env.rid(), month: 12, year: 2026 }],
-      ['adjustments.submit', { requestId: env.rid() }], ['suppliers.update', { supplierId: 'SUP-001' }], ['diagnostics.integrity', {}]
+      ['suppliers.update', { supplierId: 'SUP-001' }], ['diagnostics.integrity', {}]
     ]) {
       assert.equal((await env.err(action, payload, t)).code, 'FORBIDDEN', action);
     }

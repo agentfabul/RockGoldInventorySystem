@@ -43,9 +43,13 @@ describe('Offline operation and security hardening', () => {
     assert.match(main, /requestSingleInstanceLock/);
     const preload = fs.readFileSync(path.join(root, 'electron', 'preload.js'), 'utf8');
     assert.match(preload, /exposeInMainWorld\('api', Object\.freeze\(\{ call \}\)\)/);
+    // LAN mode (ADR 0004): only backend/net/ may use network modules; the LAN server listens only in server mode
+    // (tests/net/offline-no-listen.test.js). Nothing anywhere may use fetch() or dns/dgram.
+    const netDir = path.join(root, 'backend', 'net') + path.sep;
     for (const f of [...walk(path.join(root, 'backend')), ...walk(path.join(root, 'electron'))].filter((x) => x.endsWith('.js'))) {
       const src = fs.readFileSync(f, 'utf8');
-      assert.ok(!/require\(['"](https?|net|dns|tls|dgram)['"]\)/.test(src), `network module required in ${f}`);
+      if (!f.startsWith(netDir)) assert.ok(!/require\(['"](node:)?(https?|net|dns|tls|dgram)['"]\)/.test(src), `network module required in ${f}`);
+      else assert.ok(!/require\(['"](node:)?(dns|dgram)['"]\)/.test(src), `unexpected network module in ${f}`);
       assert.ok(!/\bfetch\(/.test(src), `fetch() used in ${f}`);
     }
   });

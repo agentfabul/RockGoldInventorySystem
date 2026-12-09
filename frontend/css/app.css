@@ -130,12 +130,10 @@ body { background: var(--gray); font-size: 14px; overflow: hidden; }
 .op-additional { background: linear-gradient(120deg, #b97c06, #dba12c); }
 .op-new { background: linear-gradient(120deg, #1a5fb4, #3584e4); }
 .op-out { background: linear-gradient(120deg, #a82a22, #d4473c); }
-.op-adjust { background: linear-gradient(120deg, #63389f, #8d5fd3); }
 .btn-op-initial { --bs-btn-bg: var(--c-initial); --bs-btn-border-color: var(--c-initial); --bs-btn-color: #fff; --bs-btn-hover-bg: var(--forest-dark); --bs-btn-hover-color: #fff; --bs-btn-disabled-bg: var(--c-initial); --bs-btn-disabled-color: #fff; }
 .btn-op-additional { --bs-btn-bg: var(--c-additional); --bs-btn-border-color: var(--c-additional); --bs-btn-color: #fff; --bs-btn-hover-bg: #a87307; --bs-btn-hover-color: #fff; --bs-btn-disabled-bg: var(--c-additional); --bs-btn-disabled-color: #fff; }
 .btn-op-new { --bs-btn-bg: var(--c-new); --bs-btn-border-color: var(--c-new); --bs-btn-color: #fff; --bs-btn-hover-bg: #1858a8; --bs-btn-hover-color: #fff; --bs-btn-disabled-bg: var(--c-new); --bs-btn-disabled-color: #fff; }
 .btn-op-out { --bs-btn-bg: var(--c-out); --bs-btn-border-color: var(--c-out); --bs-btn-color: #fff; --bs-btn-hover-bg: #a52c23; --bs-btn-hover-color: #fff; --bs-btn-disabled-bg: var(--c-out); --bs-btn-disabled-color: #fff; }
-.btn-op-adjust { --bs-btn-bg: var(--c-adjust); --bs-btn-border-color: var(--c-adjust); --bs-btn-color: #fff; --bs-btn-hover-bg: #5f3699; --bs-btn-hover-color: #fff; --bs-btn-disabled-bg: var(--c-adjust); --bs-btn-disabled-color: #fff; }
 .txn-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 20px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
 .t-initial { background: var(--sage); color: var(--c-initial); }
 .t-additional { background: #FBF0D9; color: #8f6205; }
@@ -202,6 +200,9 @@ th.sorted .si { opacity: 1; color: var(--forest); }
 /* ---------- availability cards ---------- */
 .avail-card { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); height: 100%; display: flex; flex-direction: column; gap: 6px; cursor: pointer; }
 .avail-card:hover { border-color: #b8cfc2; }
+.avail-card .av-del { --bs-btn-padding-y: 2px; --bs-btn-padding-x: 6px; --bs-btn-color: var(--muted); --bs-btn-hover-color: var(--c-out); --bs-btn-hover-bg: #FBE5E3;
+  --bs-btn-active-color: var(--c-out); --bs-btn-active-bg: #FBE5E3; --bs-btn-border-color: transparent; --bs-btn-hover-border-color: transparent; --bs-btn-active-border-color: transparent; line-height: 1; }
+.avail-card .av-del:focus-visible { color: var(--c-out); background: #FBE5E3; outline: 2px solid var(--c-out); outline-offset: 1px; }
 .avail-card .qty { font-size: 24px; font-weight: 700; line-height: 1.1; }
 .avail-card .qty small { font-size: 13px; color: var(--muted); font-weight: 600; }
 .avail-card dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; margin: 0; }
@@ -229,6 +230,48 @@ th.sorted .si { opacity: 1; color: var(--forest); }
 .loading-block { padding: 50px; text-align: center; color: var(--muted); }
 kbd { background: #EEF0EF; color: var(--charcoal); border: 1px solid #d8dcd9; font-size: 11px; }
 
+/* ---------- LAN mode: connection badge, server-unreachable banner, Connection dialog, Network tab ---------- */
+.conn-badge-wrap:empty { display: none; }
+.conn-badge { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; min-height: 30px; padding: 4px 10px; border-radius: 20px; border: 1px solid transparent;
+  font-size: 12px; font-weight: 600; white-space: nowrap; line-height: 1.2; }
+.conn-badge .cb-text { overflow: hidden; text-overflow: ellipsis; }
+button.conn-badge { cursor: pointer; }
+button.conn-badge:hover { border-color: currentColor; }
+.conn-badge:focus-visible { outline: 2px solid var(--forest); outline-offset: 2px; }
+.cb-offline { background: #EEF0EF; color: #3b433f; }
+.cb-server { background: var(--sage); color: var(--forest); }
+.cb-client { background: #E3EEFB; color: #1858a8; }
+.cb-warn { background: #FDF0D5; color: #5d4204; border-color: #E9C46A; }
+.conn-banner { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 1080; width: min(680px, calc(100vw - 32px));
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 12px; background: #FDF0D5; color: #5d4204; border: 1px solid #E9C46A;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .15); font-size: 13px; }
+.conn-banner[hidden] { display: none; }
+.conn-banner > i { font-size: 18px; flex: none; }
+.conn-banner .btn { flex: none; white-space: nowrap; }
+.auth-conn { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--muted); }
+.auth-conn strong { color: var(--charcoal); font-weight: 600; }
+.auth-conn .btn-link { font-size: 12.5px; font-weight: 600; }
+.auth-or { display: flex; align-items: center; gap: 10px; margin: 16px 0 12px; color: var(--muted); font-size: 12px; }
+.auth-or::before, .auth-or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.choice-btn { display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--charcoal); }
+.choice-btn:hover, .choice-btn:focus-visible { border-color: var(--forest); background: var(--sage); color: var(--charcoal); }
+.choice-btn > i { font-size: 20px; color: var(--forest); }
+legend.form-label { float: none; width: auto; font-size: 12.5px; margin-bottom: 6px; }
+.conn-choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; }
+.conn-choice .form-check-input { margin-top: 3px; flex: none; }
+.conn-choice label { cursor: pointer; flex: 1; }
+.conn-choice:has(input:checked) { border-color: var(--forest); background: var(--sage); }
+.conn-admin { border: 1px solid #E9C46A; background: #FFFBF0; border-radius: 10px; padding: 10px 12px 12px; }
+.conn-admin > legend { float: left; width: 100%; color: #5d4204; }
+.conn-admin > legend + * { clear: left; }
+.net-ic { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; font-size: 19px; flex: none; background: var(--sage); color: var(--forest); }
+.net-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 32px; }
+.net-copy { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.net-big, .net-big.mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: 22px; font-weight: 700; letter-spacing: .02em; color: var(--charcoal); user-select: all; white-space: normal; word-break: break-all; }
+.fp { display: inline-grid; grid-template-columns: repeat(8, auto); gap: 2px 10px; font-family: Consolas, "Cascadia Mono", monospace; font-size: 14px; font-weight: 600; letter-spacing: .04em; user-select: all; word-break: keep-all; /* never split a 4-digit group (.kv dd breaks anywhere) */ }
+.kv dd .fp { font-size: 13px; gap: 2px 7px; } /* Connection dialog: the same 2 rows of 8 as the server screen, without overflowing */
+@media (min-width: 576px) { .net-auto { margin-top: 28px; } }
+
 @media (max-width: 1280px) {
   .sidebar { width: 200px; }
   .global-search input { width: 160px; }
@@ -241,6 +284,9 @@ kbd { background: #EEF0EF; color: var(--charcoal); border: 1px solid #d8dcd9; fo
   .sidebar-brand { justify-content: center; padding: 14px 0; }
   .global-search input { width: 130px; }
   .page { padding: 16px; }
+  /* icon-only badge; the text stays available to screen readers */
+  .conn-badge { padding: 4px 8px; }
+  .conn-badge .cb-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 
 /* ======================================================================
@@ -248,7 +294,7 @@ kbd { background: #EEF0EF; color: var(--charcoal); border: 1px solid #d8dcd9; fo
    The warehouse re-uses every component; only the design tokens change:
    navy #1E3A5F · steel #2F5D8A · safety amber #E0A100.
    Transaction-type colours (green initial, amber additional, blue new,
-   red out, purple adjustment) keep the same meaning on both sites.
+   red out, purple for past adjustments) keep the same meaning on both sites.
    ====================================================================== */
 .site-switch { display: flex; gap: 4px; margin: 10px 12px 2px; padding: 3px; border-radius: 10px; background: rgba(255, 255, 255, .08); }
 .site-switch button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; border: 0; border-radius: 8px;

@@ -48,7 +48,7 @@ function submit(ctx, p = {}) {
       const expired = excludeExpired ? batchSvc.sumRemaining(batchSvc.eligible(db, l.item.item_id, l.date, { onlyExpired: true })) : 0;
       fail('INSUFFICIENT_STOCK',
         `${l.pre}Not enough stock of "${l.item.item_name}". Requested ${l.quantity} ${l.item.unit}, available ${usable} ${l.item.unit} on ${l.date}.`
-        + (expired > 0 ? ` (${expired} ${l.item.unit} is expired and must be discarded with an "Expired" adjustment.)` : ''),
+        + (expired > 0 ? ` (${expired} ${l.item.unit} is expired and cannot be used.)` : ''),
         { itemId: l.item.item_id, requested: l.quantity, available: usable, expired });
     }
     const previous = ledger.balance(db, l.item.item_id);

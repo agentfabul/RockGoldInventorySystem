@@ -90,6 +90,10 @@ function validateBackup(file) {
     const tables = new Set(probe.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all().map((r) => r.name));
     const missing = REQUIRED_TABLES.filter((t) => !tables.has(t));
     if (missing.length) fail('BACKUP_INVALID', `The backup is missing required tables: ${missing.join(', ')}.`);
+    // item_delete_allow is empty outside an item purge; rows here would unlock history deletes.
+    if (tables.has('item_delete_allow') && probe.prepare('SELECT COUNT(*) c FROM item_delete_allow').get().c > 0) {
+      fail('BACKUP_INVALID', 'The backup contains an unfinished item delete and cannot be restored.');
+    }
   } catch (e) {
     if (probe) try { probe.close(); } catch (x) { /* ignore */ }
     try { fs.unlinkSync(tmp); } catch (x) { /* ignore */ }

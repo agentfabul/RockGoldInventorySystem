@@ -85,3 +85,16 @@ Thumbs.db
 desktop.ini
 .claude/settings.local.json
 graphify-out/
+
+# ---------------------------------------------------------------
+# Local agent tooling (per-machine, not part of the app)
+# ---------------------------------------------------------------
+.claude/agent-office.json
+
+# ---------------------------------------------------------------
+# LAN mode secrets (normally in %APPDATA%, never in the repo):
+# pairing code, server certificate/key, saved client connection
+# ---------------------------------------------------------------
+network.json
+pairing.json
+lan/

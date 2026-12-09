@@ -38,7 +38,8 @@
     "deleteAppDataOnUninstall": false,
     "artifactName": "RockGoldInventory-Setup-${version}.${ext}",
     "installerIcon": "build/icon.ico",
-    "uninstallerIcon": "build/icon.ico"
+    "uninstallerIcon": "build/icon.ico",
+    "include": "build/installer.nsh"
   },
   "portable": {
     "artifactName": "RockGoldInventory-Portable-${version}.${ext}"

@@ -13,7 +13,7 @@ describe('Monthly monitoring, closing and rollover', () => {
     rice = (await env.initial([{ name: 'Rice', qty: 50, price: 48 }], { date: '2026-12-01' })).lines[0].itemId;
     await env.additional(rice, 10, { date: '2026-12-10', price: 52 });
     assert.ok((await env.consume(rice, 5, { date: '2026-12-12' })).ok);
-    await env.ok('adjustments.submit', { requestId: env.rid(), itemId: rice, adjustmentType: 'Spoiled', direction: 'DECREASE', quantity: 2, reason: 'Wet sack', date: '2026-12-13' });
+    env.legacyAdjustment(rice, { quantity: 2, date: '2026-12-13', type: 'Spoiled', reason: 'Wet sack' }); // recorded by an older version
   });
   after(() => env.close());
 

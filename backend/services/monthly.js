@@ -2,6 +2,8 @@
 /**
  * Monthly monitoring, closing and rollover.
  * ENDING = BEGINNING + INITIAL + ADDITIONAL − STOCK OUT + ADJ IN − ADJ OUT.
+ * ADJ IN / ADJ OUT only come from ADJUSTMENT ledger rows in older data (the Adjustment feature was
+ * removed); they stay in the formula, rows and snapshots so old months keep their figures.
  * Closed months show a frozen snapshot; open months show live ledger figures.
  * Each site (canteen / warehouse) has its own months, closings and snapshots.
  */

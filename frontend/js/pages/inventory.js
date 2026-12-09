@@ -9,6 +9,7 @@
       const { month, year } = App.period;
       const [data, cats] = await Promise.all([API.call('inventory.list', { month, year }), Shared.categories()]);
       const admin = App.isAdmin();
+      const hasAdj = data.items.some((r) => Number(r.adjustments || 0) !== 0);
       el.innerHTML = `
         <div class="panel">
           <div class="panel-h">
@@ -35,7 +36,8 @@
         { key: 'initial', label: 'Initial', num: true, render: (r) => (r.initial ? `<span class="text-forest">${UI.qty(r.initial)}</span>` : '0') },
         { key: 'additional', label: 'Additional', num: true, render: (r) => (r.additional ? `<span style="color:var(--c-additional)">${UI.qty(r.additional)}</span>` : '0') },
         { key: 'stock_out', label: 'Stock Out', num: true, render: (r) => (r.stock_out ? `<span class="text-danger">${UI.qty(r.stock_out)}</span>` : '0') },
-        { key: 'adjustments', label: 'Adj.', num: true, render: (r) => (r.adjustments ? `<span style="color:var(--c-adjust)">${r.adjustments > 0 ? '+' : ''}${UI.qty(r.adjustments)}</span>` : '0') },
+        // Adjustments were retired; the column only appears for months that still have old adjustment movement.
+        ...(hasAdj ? [{ key: 'adjustments', label: 'Adj.', num: true, render: (r) => (r.adjustments ? `<span style="color:var(--c-adjust)">${r.adjustments > 0 ? '+' : ''}${UI.qty(r.adjustments)}</span>` : '0') }] : []),
         { key: 'available', label: 'Available', num: true, render: (r) => `<strong>${UI.qty(r.available)}</strong>` },
         { key: 'minimum_stock', label: 'Min', num: true, render: (r) => UI.qty(r.minimum_stock) },
         { key: 'nearest_expiry', label: 'Nearest expiry', render: (r) => (r.nearest_expiry ? `<span class="small">${UI.date(r.nearest_expiry)}</span>` : '<span class="text-muted">—</span>') },
@@ -50,7 +52,6 @@
               <li><button class="dropdown-item" data-a="initial" data-id="${h(r.item_id)}"><i class="bi bi-box-arrow-in-down me-2" style="color:var(--c-initial)"></i>Initial Stock</button></li>
               <li><button class="dropdown-item ${r.item_status !== 'ACTIVE' ? 'disabled' : ''}" data-a="additional" data-id="${h(r.item_id)}"><i class="bi bi-plus-circle me-2" style="color:var(--c-additional)"></i>Additional Stock</button></li>
               <li><button class="dropdown-item ${r.available > 0 && r.item_status === 'ACTIVE' ? '' : 'disabled'}" data-a="stockout" data-id="${h(r.item_id)}"><i class="bi bi-box-arrow-up me-2" style="color:var(--c-out)"></i>Stock Out</button></li>
-              ${admin ? `<li><button class="dropdown-item" data-a="adjust" data-id="${h(r.item_id)}"><i class="bi bi-sliders me-2" style="color:var(--c-adjust)"></i>Adjust</button></li>` : ''}
               <li><button class="dropdown-item" data-a="history" data-id="${h(r.item_id)}"><i class="bi bi-journal-text me-2"></i>Transaction history</button></li>
             </ul></div>`
         }
@@ -59,7 +60,7 @@
         rows: [], pageSize: 25, initialSort: 'item_name',
         empty: UI.emptyState('boxes', 'No items found', 'Register items with Initial Stock or New Item.'),
         onRowClick: (r) => Shared.itemDetails(r.item_id),
-        footerRow: (rows) => `<tr><td colspan="9">${rows.length} item(s)</td><td colspan="5" class="small text-muted fw-normal">Stock value: ${UI.money(rows.reduce((a, r) => a + r.stock_value, 0))}</td></tr>`
+        footerRow: (rows) => `<tr><td colspan="${hasAdj ? 9 : 8}">${rows.length} item(s)</td><td colspan="5" class="small text-muted fw-normal">Stock value: ${UI.money(rows.reduce((a, r) => a + r.stock_value, 0))}</td></tr>`
       });
       const filter = () => {
         const q = el.querySelector('#inv-q').value.trim().toLowerCase();
@@ -85,7 +86,6 @@
           case 'edit': Shared.editItem(id); break;
           case 'additional': App.go('additional', { item: id }); break;
           case 'stockout': App.go('stockout', { item: id }); break;
-          case 'adjust': Adjustments.open(id, () => App.refresh()); break;
           case 'history': App.go('transactions', { item: id }); break;
           case 'initial':
             if (await UI.confirm({

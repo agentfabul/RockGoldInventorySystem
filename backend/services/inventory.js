@@ -1,17 +1,22 @@
 'use strict';
 /**
  * Item masterlist, balances and statuses, duplicate/similar name detection,
- * item details/editing, availability search, notifications, ledger queries
- * and the ledger-vs-batch integrity check.
+ * item details/editing, availability search, notifications, ledger queries,
+ * the ledger-vs-batch integrity check and the admin permanent item delete.
  */
 const { TXN, TXN_TYPES } = require('./constants');
-const { fail, str, qty, r2, r3, today, addDays, daysBetween, nowStamp, nameKey, similarNames, monthRange, intIn, isValidDate } = require('./util');
+const { AppError, fail, str, qty, r2, r3, today, addDays, daysBetween, nowStamp, nameKey, similarNames, monthRange, intIn, isValidDate } = require('./util');
 const ledger = require('./ledger');
 const batchSvc = require('./batch');
 const settings = require('./settings');
 const audit = require('./audit');
 const category = require('./category');
 const siteSvc = require('./site');
+const auth = require('./auth');
+const backupSvc = require('./backup');
+const { purgeItems } = require('./itemPurge');
+const fs = require('fs');
+const path = require('path');
 
 /**
  * An item of the given site. Items of the other site are reported as "not found", so
@@ -216,6 +221,129 @@ function notifications(ctx) {
   return out;
 }
 
+// ---- permanent delete (admin, Item Availability page)
+// Items are removed together with all of their history by itemPurge.purgeItems, the one controlled
+// exception to the append-only rule. The only entry point is deleteWithBackup: it checks the request
+// (and, for delete-all, the admin's password), takes a safety backup, then deletes in one transaction.
+
+/** The phrase an admin types to delete every item of a site, e.g. "DELETE ALL WAREHOUSE". */
+function deleteAllPhrase(site) {
+  return `DELETE ALL ${siteSvc.must(site)}`;
+}
+
+/** Checks an inventory.delete request without writing anything. Returns the items to delete. */
+function deleteItemTargets(ctx, p = {}) {
+  const it = requireItem(ctx.db, p.itemId, ctx.site);
+  if (p.confirm !== it.item_id) {
+    fail('VALIDATION', `To permanently delete "${it.item_name}", type its item ID ${it.item_id} to confirm.`);
+  }
+  return [it];
+}
+
+/**
+ * Checks the shape of an inventory.deleteAll request (no database reads). The site must be sent
+ * explicitly and match the resolved site, so a missing site never falls back to the canteen.
+ */
+function checkDeleteAllRequest(ctx, p = {}) {
+  const site = siteSvc.must(ctx.site);
+  if (p.site !== site) fail('VALIDATION', 'Choose which inventory to delete from (canteen or warehouse), then try again.');
+  const phrase = deleteAllPhrase(site);
+  if (p.confirm !== phrase) fail('VALIDATION', `Type ${phrase} to confirm deleting every ${siteSvc.label(site)} item.`);
+  if (p.expectedCount === undefined || p.expectedCount === null || p.expectedCount === '') {
+    fail('VALIDATION', 'The item list changed; reopen Delete all and try again.');
+  }
+  return { site, expected: intIn(p.expectedCount, 0, 1e9, 'Expected item count') };
+}
+
+/** Checks an inventory.deleteAll request against the database. Returns every item of ctx.site. */
+function deleteAllTargets(ctx, p = {}) {
+  const { site, expected } = checkDeleteAllRequest(ctx, p);
+  const items = ctx.db.prepare('SELECT item_id, item_name FROM items WHERE site = ? ORDER BY item_id').all(site);
+  if (!items.length) fail('NOT_FOUND', `There are no ${siteSvc.label(site)} items to delete.`);
+  if (items.length !== expected) fail('VALIDATION', 'The item list changed; reopen Delete all and try again.');
+  return items;
+}
+
+function countRows(rows) {
+  return Object.values(rows || {}).reduce((a, n) => a + n, 0);
+}
+
+function purgeDetails(res, backup) {
+  const pur = res.purchases || { removed: [], reduced: [] };
+  return `${countRows(res.rows)} history record(s). `
+    + `Purchases removed: ${pur.removed.join(', ') || 'none'}; purchase totals reduced: ${pur.reduced.join(', ') || 'none'}. `
+    + `Safety backup: ${backup || 'none'}`;
+}
+
+/** Deletes one item of ctx.site and all of its history. Runs inside deleteWithBackup's transaction. */
+function deleteItem(ctx, p, backup) {
+  const [it] = deleteItemTargets(ctx, p);
+  const res = purgeItems(ctx.db, [it.item_id]);
+  audit.log(ctx.db, ctx.user, 'DELETE_ITEM', 'ITEMS', it.item_id,
+    `Permanently deleted "${it.item_name}" (${it.unit}, ${siteSvc.label(it.site)}) with ${purgeDetails(res, backup)}`);
+  return { deleted: res.items, backup };
+}
+
+/**
+ * Deletes every item of ctx.site (never the other site) and all of their history. Runs inside
+ * deleteWithBackup's transaction, after the password check; expectedCount is checked again here.
+ */
+function deleteAll(ctx, p, backup) {
+  const site = siteSvc.must(ctx.site);
+  const items = deleteAllTargets(ctx, p);
+  const res = purgeItems(ctx.db, items.map((i) => i.item_id));
+  audit.log(ctx.db, ctx.user, 'DELETE_ALL_ITEMS', 'ITEMS', site,
+    `Permanently deleted all ${res.items} ${siteSvc.label(site)} item(s) with ${purgeDetails(res, backup)}`);
+  return { deleted: res.items, backup };
+}
+
+/** Audit entry for a refused or failed delete: error code and message only, never a stack trace. */
+function auditDeleteFailure(ctx, p, which, e) {
+  try {
+    const code = e instanceof AppError ? e.code : 'INTERNAL';
+    const msg = e instanceof AppError ? e.message : String((e && e.message) || e).split('\n')[0].slice(0, 200);
+    if (which === 'ALL') {
+      audit.log(ctx.db, ctx.user, 'DELETE_ALL_FAILED', 'ITEMS', ctx.site, `${code}: ${msg} (requested site: ${String(p.site || 'none').slice(0, 20)})`);
+    } else {
+      audit.log(ctx.db, ctx.user, 'DELETE_ITEM_FAILED', 'ITEMS', String(p.itemId || '').slice(0, 40), `${code}: ${msg}`);
+    }
+  } catch (x) { /* never hide the original error */ }
+}
+
+/**
+ * Desktop actions inventory.delete ({ itemId, confirm }) and inventory.deleteAll
+ * ({ site, confirm, password, expectedCount }). Order: check the request → (delete all) verify the
+ * admin's password, counting failures toward the login lockout → write a "pre-delete" safety backup
+ * into backupsDir → delete inside one transaction, re-checking the request there.
+ * If anything fails, nothing is deleted and a DELETE_*_FAILED audit entry is written.
+ * @param which 'ITEM' | 'ALL'
+ * @param env { backupsDir, appVersion }
+ * @returns {{ deleted: number, backup: string }}
+ */
+async function deleteWithBackup(ctx, p = {}, which, { backupsDir, appVersion } = {}) {
+  try {
+    if (which === 'ALL') {
+      checkDeleteAllRequest(ctx, p);
+      // Outside any transaction: a failed attempt must stick. From another PC it counts per (user, IP).
+      auth.confirmPassword(ctx.db, ctx.user, p.password, { remote: ctx.remote });
+      deleteAllTargets(ctx, p);
+    } else {
+      deleteItemTargets(ctx, p);
+    }
+    if (!backupsDir) throw new Error('Internal error: backups folder not configured.');
+    // Names have one-second resolution; never overwrite an earlier safety backup.
+    const stamp = backupSvc.stampForFile();
+    let file = path.join(backupsDir, `RockGoldInventory-${stamp}-pre-delete.csbak`);
+    for (let n = 2; fs.existsSync(file); n++) file = path.join(backupsDir, `RockGoldInventory-${stamp}-${n}-pre-delete.csbak`);
+    await backupSvc.createBackup(ctx.db, file, { appVersion, kind: 'pre-delete', user: ctx.user });
+    const run = which === 'ALL' ? deleteAll : deleteItem;
+    return ctx.db.transaction(() => run(ctx, p, file))();
+  } catch (e) {
+    auditDeleteFailure(ctx, p, which, e);
+    throw e;
+  }
+}
+
 /** Ledger browser with filters and paging. */
 function transactions(ctx, p = {}) {
   const db = ctx.db;
@@ -294,5 +422,6 @@ function integrityCheck(ctx) {
 
 module.exports = {
   requireItem, findByName, findSimilar, checkName, statusOf, buildRows, list, picker, details, update,
-  availability, notifications, transactions, integrityCheck, addDays
+  availability, notifications, transactions, integrityCheck, addDays,
+  deleteWithBackup, deleteAllPhrase
 };

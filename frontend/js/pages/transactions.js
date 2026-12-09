@@ -19,7 +19,7 @@
       el.innerHTML = `
         <div class="panel">
           <div class="panel-h">
-            <div><h2>Transaction history</h2><div class="small-muted">Append-only ledger. Corrections are made through adjustments, never by editing history.</div></div>
+            <div><h2>Transaction history</h2><div class="small-muted">Append-only ledger. Entries are never edited.</div></div>
           </div>
           <div class="panel-b border-bottom d-flex flex-wrap gap-2 align-items-end">
             <div><label class="form-label">Period</label><select class="form-select form-select-sm" id="tx-mode">
