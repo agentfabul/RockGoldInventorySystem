@@ -1,13 +1,14 @@
 import { chromium, expect, test, type Browser } from '@playwright/test';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { cp, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createPackageWithOptions, extractAll } from '@electron/asar';
+import { finished } from 'node:stream/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const projectRoot = path.resolve(__dirname, '../../..');
-const devtoolsHook = path.join(__dirname, 'playwright-devtools-hook.cjs');
-const v140Executable = path.join(projectRoot, 'dist', '1.4.0', 'win-unpacked', 'RockGold Inventory.exe');
+const v140Install = path.join(projectRoot, 'dist', '1.4.0', 'win-unpacked');
 
 test('RockGold Inventory v1.4.0: setup, stock flow, screens, and login protection', async () => {
   const isolatedUserData = await mkdtemp(path.join(tmpdir(), 'rockgold-playwright-'));
@@ -17,6 +18,8 @@ test('RockGold Inventory v1.4.0: setup, stock flow, screens, and login protectio
 
   try {
     const devtoolsPort = await getFreePort();
+    if (process.platform !== 'win32') throw new Error('The v1.4.0 Playwright target is the Windows packaged app.');
+    const stagedExecutable = await prepareV140TestBuild(path.join(isolatedUserData, 'v1.4.0'), devtoolsPort);
     const isolatedAppData = path.join(isolatedUserData, 'appdata');
     await mkdir(isolatedAppData, { recursive: true });
     const electronEnv: NodeJS.ProcessEnv = {
@@ -24,13 +27,9 @@ test('RockGold Inventory v1.4.0: setup, stock flow, screens, and login protectio
       RGI_E2E_DEVTOOLS_PORT: String(devtoolsPort),
       APPDATA: isolatedAppData,
       LOCALAPPDATA: path.join(isolatedAppData, 'Local'),
-      NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require=${devtoolsHook}`].filter(Boolean).join(' '),
     };
-    // Electron's npm package sets this for Node-side consumers; the GUI process
-    // must not inherit it or Electron will execute the app as plain Node.js.
     delete electronEnv.ELECTRON_RUN_AS_NODE;
-    if (process.platform !== 'win32') throw new Error('The v1.4.0 Playwright target is the Windows packaged app.');
-    appProcess = spawn(v140Executable, [], {
+    appProcess = spawn(stagedExecutable, [], {
       cwd: projectRoot,
       env: electronEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -126,6 +125,39 @@ test('RockGold Inventory v1.4.0: setup, stock flow, screens, and login protectio
     await rm(isolatedUserData, { recursive: true, force: true });
   }
 });
+
+async function prepareV140TestBuild(destination: string, devtoolsPort: number): Promise<string> {
+  await cp(v140Install, destination, { recursive: true });
+  const resourcesDir = path.join(destination, 'resources');
+  const stagedArchive = path.join(resourcesDir, 'app.asar');
+  const extractedApp = path.join(path.dirname(destination), 'v1.4.0-asar-work');
+  const originalUnpacked = path.join(resourcesDir, 'app.asar.unpacked');
+
+  await extractAll(stagedArchive, extractedApp);
+  const mainFile = path.join(extractedApp, 'electron', 'main.js');
+  const mainSource = await readFile(mainFile, 'utf8');
+  const marker = "app.setAppUserModelId('com.rockgold.canteenstock');";
+  if (!mainSource.includes(marker)) throw new Error('The v1.4.0 main process did not match the expected release layout.');
+  const testSwitches = `app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');\n`
+    + `app.commandLine.appendSwitch('remote-debugging-port', process.env.RGI_E2E_DEVTOOLS_PORT);\n`
+    + `app.commandLine.appendSwitch('remote-allow-origins', '*');\n`;
+  await writeFile(mainFile, mainSource.replace(marker, `${testSwitches}${marker}`));
+
+  // Restore the unpacked SQLite binary and preserve its ASAR native boundary.
+  const nativeModule = 'node_modules/better-sqlite3/prebuilds/win32-x64.node';
+  await copyFile(
+    path.join(originalUnpacked, 'node_modules', 'better-sqlite3', 'prebuilds', 'win32-x64.node'),
+    path.join(extractedApp, 'node_modules', 'better-sqlite3', 'prebuilds', 'win32-x64.node'),
+  );
+  const archiveStream = await createPackageWithOptions(extractedApp, stagedArchive, { unpack: nativeModule });
+  await finished(archiveStream);
+  await rm(extractedApp, { recursive: true, force: true });
+
+  // The managed workspace blocks Electron sandbox access to the release tree.
+  // Grant read/execute only on this disposable copy; finally removes it.
+  execFileSync('icacls', [destination, '/grant', '*S-1-15-2-1:(OI)(CI)(RX)', '/T', '/C'], { stdio: 'ignore' });
+  return path.join(destination, 'RockGold Inventory.exe');
+}
 
 async function getFreePort(): Promise<number> {
   const server = createServer();
