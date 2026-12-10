@@ -60,6 +60,8 @@ secrets*.json
 # Test output
 # ---------------------------------------------------------------
 test-screenshots/
+test-results/
+playwright-report/
 coverage/
 .nyc_output/
 

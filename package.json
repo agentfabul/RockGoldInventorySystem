@@ -12,17 +12,24 @@
     "xlsx-js-style": "^1.2.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "bootstrap": "^5.3.9",
     "bootstrap-icons": "^1.13.2",
     "chart.js": "^4.6.2",
     "electron": "^45.5.0",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.0.2"
   },
   "scripts": {
     "postinstall": "node scripts/copy-vendor.js",
     "start": "electron .",
     "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\"",
     "test:ui": "electron tests/e2e/ui-smoke.js",
+    "test:e2e": "playwright test",
+    "test:all": "npm run test && npm run test:e2e",
+    "test:e2e:headed": "playwright test --headed",
+    "test:e2e:report": "playwright show-report",
+    "typecheck:e2e": "tsc --noEmit -p tests/e2e/playwright/tsconfig.json",
     "icon": "electron scripts/make-icon.js",
     "pack": "electron-builder --config build/electron-builder.json --dir",
     "dist": "electron-builder --config build/electron-builder.json --win nsis portable --x64"
