@@ -10,7 +10,7 @@
 
   function card(r) {
     const pct = r.minimum_stock > 0 ? Math.min(100, Math.round((r.available / (r.minimum_stock * 3)) * 100)) : (r.available > 0 ? 100 : 0);
-    const color = r.flags.includes('OUT OF STOCK') ? 'var(--c-out)' : r.flags.includes('LOW STOCK') ? 'var(--c-additional)' : 'var(--forest)';
+    const color = r.flags.includes('OUT OF STOCK') ? 'var(--c-out)' : r.flags.includes('LOW STOCK') ? 'var(--c-additional)' : 'var(--ok)';
     const del = state.admin ? `<button type="button" class="btn btn-sm av-del" data-del="${h(r.item_id)}" title="Delete permanently" aria-label="Permanently delete ${h(r.item_name)}"><i class="bi bi-trash"></i></button>` : '';
     return `<div class="col-xxl-3 col-xl-4 col-md-6"><div class="avail-card" data-item="${h(r.item_id)}" tabindex="0">
       <div class="d-flex justify-content-between align-items-start gap-2"><div class="min-w-0"><div class="fw-bold text-truncate">${h(r.item_name)}</div><div class="small-muted">${h(r.item_id)} · ${h(r.category_name)}</div></div>

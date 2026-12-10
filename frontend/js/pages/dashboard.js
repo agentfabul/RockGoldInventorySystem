@@ -19,7 +19,7 @@
   App.register('dashboard', {
     title: 'Dashboard', usesPeriod: true,
     async render(el) {
-      const IN_COLOR = App.isWarehouse() ? '#2F5D8A' : '#245C45'; // stock-in series follows the site theme
+      const IN_COLOR = '#245C45'; // stock in is green on both sites (stock out is red)
       const { month, year } = App.period;
       const d = await API.call('dashboard.get', { month, year });
       const c = d.cards;
@@ -108,7 +108,7 @@
       });
       make('ch-exp', {
         type: 'line',
-        data: { labels: ch.labels, datasets: [{ label: 'Purchase expenses', data: ch.purchaseExpense, borderColor: IN_COLOR, backgroundColor: App.isWarehouse() ? 'rgba(47,93,138,.12)' : 'rgba(36,92,69,.12)', fill: true, tension: .3, pointRadius: 3 }] },
+        data: { labels: ch.labels, datasets: [{ label: 'Purchase expenses', data: ch.purchaseExpense, borderColor: IN_COLOR, backgroundColor: 'rgba(36,92,69,.12)', fill: true, tension: .3, pointRadius: 3 }] },
         options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: moneyTip }, scales: { y: moneyAxis, x: { grid: { display: false } } } }
       });
       if (ch.topConsumed.length) {

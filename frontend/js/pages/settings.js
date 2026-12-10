@@ -702,7 +702,8 @@
       server: ['hdd-network', 'This PC is the LAN server: the data is stored on this computer and shared over an encrypted connection with client PCs on the office network only. Keep regular backups on a USB drive.']
     }[c.mode] || ['wifi-off', 'This application makes no network connections. All data is stored on this computer. Keep regular backups on a USB drive.'];
     el.innerHTML = `<div class="panel" style="max-width:820px"><div class="panel-b">
-      <div class="d-flex align-items-center gap-3 mb-3"><div class="logo-mark"><i class="bi bi-box-seam"></i></div><div><div class="fs-5 fw-bold">RockGold Inventory</div><div class="small-muted">Canteen and warehouse inventory management for your office</div></div></div>
+      <div class="d-flex align-items-center gap-3 mb-3"><img class="about-mark" src="img/rockgold-mark.png" alt="RockGold"><div><div class="fs-5 fw-bold">RockGold Inventory</div><div class="small-muted">Canteen and warehouse inventory management for your office</div></div></div>
+      <img class="about-wordmark mb-3" src="img/rockgold-wordmark.jpg" alt="Rock Gold Trading &amp; Equipment Rentals">
       <dl class="kv"><dt>Version</dt><dd>${h(i.version)}</dd>${i.schemaVersion ? `<dt>Database schema</dt><dd>v${h(i.schemaVersion)}</dd>` : ''}<dt>Electron</dt><dd>${h(i.electron)}</dd><dt>System</dt><dd>${h(i.platform)}</dd>
       ${conn}
       ${client ? '' : `<dt>Database</dt><dd class="mono">${h(i.dbPath)}</dd><dt>Backups</dt><dd class="mono">${h(i.backupsDir)}</dd>`}

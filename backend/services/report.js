@@ -12,6 +12,22 @@ const monthly = require('./monthly');
 const supplier = require('./supplier');
 const siteSvc = require('./site');
 const { SITES } = require('./constants');
+const fs = require('fs');
+const path = require('path');
+
+/*
+ * Company logo for the report header, embedded as a data: URI because the report CSP only
+ * allows data: images (it is rendered in a locked-down session, see desktop-actions.js).
+ * Read once; if the file is missing the report is printed without a logo.
+ */
+const LOGO_FILE = path.join(__dirname, '..', '..', 'frontend', 'img', 'rockgold-wordmark.jpg');
+let logoUri;
+function logoDataUri() {
+  if (logoUri === undefined) {
+    try { logoUri = `data:image/jpeg;base64,${fs.readFileSync(LOGO_FILE).toString('base64')}`; } catch (e) { logoUri = ''; }
+  }
+  return logoUri;
+}
 
 function resolvePeriod(p) {
   if (p.mode === 'range' || (p.from && p.to && !p.month)) {
@@ -152,12 +168,12 @@ function contentsOf(p = {}) {
  */
 const THEMES = {
   CANTEEN: {
-    primary: '#245C45', dark: '#1B4734', light: '#2f7a5c', tint: '#E8F0EA', cream: '#F5F0E6', accent: '#245C45',
-    'badge-bg': '#E8F0EA', 'badge-fg': '#245C45', zebra: '#F7F8F7', rule: '#E3E7E4'
+    primary: '#91232C', dark: '#741923', light: '#A3373F', tint: '#F7E9E8', cream: '#FAF4EE', accent: '#91232C',
+    'badge-bg': '#F7E9E8', 'badge-fg': '#91232C', zebra: '#F9F7F5', rule: '#E8E2DE'
   },
   WAREHOUSE: {
-    primary: '#1E3A5F', dark: '#152A45', light: '#2F5D8A', tint: '#E7EEF6', cream: '#FFF4D6', accent: '#E0A100',
-    'badge-bg': '#FFF4D6', 'badge-fg': '#7a5600', zebra: '#F4F7FB', rule: '#E1E7EF'
+    primary: '#2E2A2A', dark: '#171515', light: '#4A4444', tint: '#EFECE8', cream: '#F8EFD9', accent: '#B8862B',
+    'badge-bg': '#F8EFD9', 'badge-fg': '#7A5600', zebra: '#F7F6F4', rule: '#E5E1DC'
   }
 };
 
@@ -301,6 +317,8 @@ ${s.body}
   body { font-family: 'Segoe UI', Arial, sans-serif; color: #252B28; font-size: 9.5pt; margin: 0; }
   @media screen { body { padding: 14px 18px; min-width: 960px; } }
   header { border-bottom: 3px solid var(--rg-primary); padding-bottom: 8px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
+  .brand { display: flex; align-items: flex-end; gap: 14px; }
+  .logo { display: block; height: 42px; width: auto; }
   h1 { font-size: 17pt; margin: 0; color: var(--rg-primary); }
   h2 { font-size: 11.5pt; color: var(--rg-primary); margin: 16px 0 6px; border-left: 4px solid var(--rg-accent); padding-left: 7px; page-break-after: avoid; }
   .sub-h { font-size: 9pt; font-weight: 600; color: var(--rg-light); margin: 10px 0 4px; page-break-after: avoid; }
@@ -332,8 +350,9 @@ ${s.body}
   footer { margin-top: 14px; font-size: 7.5pt; color: #888; text-align: center; }
 </style></head><body class="site-${d.isWarehouse ? 'warehouse' : 'canteen'} contents-${contents}">
 <header>
+  <div class="brand">${logoDataUri() ? `<img class="logo" src="${logoDataUri()}" alt="Rock Gold Trading &amp; Equipment Rentals">` : ''}
   <div><h1>${esc(d.canteenName)}</h1><div class="sub">${esc(d.siteLabel)} Inventory Report · <strong>${esc(d.period.label)}</strong> (${esc(d.period.start)} to ${esc(d.period.end)})
-  ${d.period.isMonth ? ` · <span class="badge">${esc(d.periodStatus)}</span>` : ''}</div></div>
+  ${d.period.isMonth ? ` · <span class="badge">${esc(d.periodStatus)}</span>` : ''}</div></div></div>
   <div class="meta">Generated ${esc(d.generated)}${d.generatedBy ? `<br>by ${esc(d.generatedBy)}` : ''}</div>
 </header>
 

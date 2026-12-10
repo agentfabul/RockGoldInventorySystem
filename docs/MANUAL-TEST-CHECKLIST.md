@@ -75,7 +75,7 @@ Tick each box. Use a fresh install, or delete `%APPDATA%\RockGold Inventory` fir
 - [ ] **Contents** defaults to **Monthly summary only**: the preview shows the header, the 5 KPI cards, the Monthly Summary table and the signature lines, nothing else. Switching to **Full report** re-renders the preview with sections 1–7 numbered.
 - [ ] No report (summary or full) has an "Inventory Adjustments" section.
 - [ ] In every table, numbers are right-aligned under their headers and the TOTAL amounts sit exactly under their column. Long item names wrap inside their column without pushing other columns.
-- [ ] Warehouse report (admin switched to Warehouse, or warehouse staff): navy header and table headers, amber section markers and KPI accents, matching the warehouse pages; no green. The canteen report stays green.
+- [ ] Warehouse report (admin switched to Warehouse, or warehouse staff): charcoal header and table headers, gold section markers and KPI accents, matching the warehouse pages; no crimson. The canteen report is crimson. Both show the Rock Gold logo in the header.
 - [ ] Export PDF: the Save dialog opens in the last-used folder and the file name contains `_Summary_` or `_Full_` to match Contents. The PDF has the selected sections and the signature names from Settings.
 - [ ] Export Excel: Summary gives one sheet (Monthly Inventory Summary). Full gives 8 sheets (no adjustments sheet), ₱ format, real dates, frozen header rows, filters and totals.
 - [ ] Print opens the Windows print dialog and prints the selected contents.

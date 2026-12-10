@@ -57,7 +57,7 @@
           const bad = q > 0 && rem < 0;
           qIn.classList.toggle('is-invalid', bad);
           pv.innerHTML = bad ? `<span class="text-danger"><i class="bi bi-x-circle"></i> Only ${UI.qty(avail)} ${h(it.unit)} available</span>`
-            : `${UI.qty(avail)} − <strong>${UI.qty(q)}</strong> = <strong class="${rem <= it.minimum_stock ? 'text-warning-emphasis' : 'text-forest'}">${UI.qty(rem)}</strong> ${h(it.unit)} remaining${q > 0 && rem <= it.minimum_stock && it.minimum_stock > 0 ? ' (low)' : ''}`;
+            : `${UI.qty(avail)} − <strong>${UI.qty(q)}</strong> = <strong class="${rem <= it.minimum_stock ? 'text-warning-emphasis' : 'text-ok'}">${UI.qty(rem)}</strong> ${h(it.unit)} remaining${q > 0 && rem <= it.minimum_stock && it.minimum_stock > 0 ? ' (low)' : ''}`;
         });
         el.querySelector('#so-count').textContent = [...tbody.querySelectorAll('tr')].filter((tr) => tr.dataset.item).length;
       };

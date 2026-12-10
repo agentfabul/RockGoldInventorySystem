@@ -33,7 +33,7 @@
         { key: 'category_name', label: App.t('Category'), render: (r) => `<span class="small">${h(r.category_name)}</span>` },
         { key: 'unit', label: 'Unit' },
         { key: 'beginning', label: 'Beginning', num: true, render: (r) => UI.qty(r.beginning) },
-        { key: 'initial', label: 'Initial', num: true, render: (r) => (r.initial ? `<span class="text-forest">${UI.qty(r.initial)}</span>` : '0') },
+        { key: 'initial', label: 'Initial', num: true, render: (r) => (r.initial ? `<span class="text-initial">${UI.qty(r.initial)}</span>` : '0') },
         { key: 'additional', label: 'Additional', num: true, render: (r) => (r.additional ? `<span style="color:var(--c-additional)">${UI.qty(r.additional)}</span>` : '0') },
         { key: 'stock_out', label: 'Stock Out', num: true, render: (r) => (r.stock_out ? `<span class="text-danger">${UI.qty(r.stock_out)}</span>` : '0') },
         // Adjustments were retired; the column only appears for months that still have old adjustment movement.

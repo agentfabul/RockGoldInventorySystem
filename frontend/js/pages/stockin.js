@@ -206,7 +206,7 @@
           if (it) {
             const prev = it.available;
             const add = Number(tr.querySelector('[data-f=quantity]').value) || 0;
-            pv.innerHTML = `${UI.qty(prev)} + <strong>${UI.qty(add)}</strong> = <strong class="text-forest">${UI.qty(UI.round3(prev + add))}</strong> ${h(it.unit)}`;
+            pv.innerHTML = `${UI.qty(prev)} + <strong>${UI.qty(add)}</strong> = <strong class="text-ok">${UI.qty(UI.round3(prev + add))}</strong> ${h(it.unit)}`;
           } else pv.innerHTML = '';
         });
         el.querySelector('#as-total').textContent = UI.money(total);
