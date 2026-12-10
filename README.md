@@ -1,10 +1,26 @@
-# RockGold Inventory (Offline)
+<p align="center">
+  <img src="build/icon.png" width="112" alt="RockGold Inventory icon">
+</p>
+
+<h1 align="center">RockGold Inventory (Offline)</h1>
+
+<p align="center">
+  Canteen and warehouse inventory for Rock Gold Trading &amp; Equipment Rentals<br>
+  <a href="https://github.com/agentfabul/RockGoldInventorySystem/releases/latest"><b>⬇ Download the latest version</b></a>
+  · <a href="CHANGELOG.md">What's new</a>
+</p>
 
 *Formerly "Canteen Stock". Renamed in version 1.2.0; see [Updating](#10-updating-to-a-new-version-without-losing-data).*
 
 An offline Windows desktop application for **canteen and warehouse** inventory management.
 It works without internet, Google accounts or cloud services. All data is stored on
 the computer in a local SQLite database, and you can back it up to a USB drive.
+
+![Canteen dashboard](docs/images/canteen-dashboard.png)
+
+| Warehouse (charcoal and gold) | Printed / PDF report with the company logo |
+|---|---|
+| ![Warehouse inventory](docs/images/warehouse-inventory.png) | ![Report preview](docs/images/report-preview.png) |
 
 - **Platform:** Windows 10/11, 64-bit. One PC on its own, or several PCs on one office network
   sharing the data of one server PC ([LAN mode](#9-setting-up-lan-mode-several-pcs))
@@ -32,7 +48,8 @@ the computer in a local SQLite database, and you can back it up to a USB drive.
 
 ## 1. Install
 
-You get two files from `dist/`:
+Download both files from the [latest release on GitHub](https://github.com/agentfabul/RockGoldInventorySystem/releases/latest)
+(or build them into `dist/` yourself, see [For developers](#12-for-developers)):
 
 | File | Use |
 |---|---|
@@ -372,7 +389,7 @@ npm run typecheck:e2e # type-check the Playwright TypeScript files
 npm run test:ui      # Playwright UI test against the packaged v1.4.0 app
 npm run test:ui:source # opt-in legacy smoke test for the source checkout
 npm run dist         # build dist/RockGoldInventory-Setup-x.y.z.exe and RockGoldInventory-Portable-x.y.z.exe
-npm run icon         # regenerate build/icon.ico and icon.png
+npm run icon         # regenerate build/icon.ico and icon.png from build/app-icon.png (1024px, transparent background)
 ```
 
 The Playwright run launches the packaged v1.4.0 executable from `dist/1.4.0/win-unpacked/` with a temporary user-data folder,
