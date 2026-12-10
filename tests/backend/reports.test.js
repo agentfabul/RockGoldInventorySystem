@@ -160,11 +160,12 @@ describe('Reports and exports', () => {
     }
   });
 
-  test('Canteen report keeps the green theme', async () => {
+  test('Canteen report uses the Rock Gold crimson theme and the company logo', async () => {
     const { html } = await env.ok('reports.html', DEC);
     assert.match(html, /<body class="site-canteen contents-summary">/);
-    assert.match(html, /--rg-primary: #245C45;/);
-    assert.ok(!html.includes('#1E3A5F'), 'no warehouse navy in the canteen report');
+    assert.match(html, /--rg-primary: #91232C;/);
+    assert.ok(!html.includes('#2E2A2A'), 'no warehouse charcoal in the canteen report');
+    assert.match(html, /<header>\s*<div class="brand"><img class="logo" src="data:image\/jpeg;base64,[A-Za-z0-9+/=]{100,}"/, 'company logo embedded as a data: URI');
     // Themed elements read the variables.
     for (const rule of [/header \{ border-bottom: 3px solid var\(--rg-primary\)/, /h1 \{[^}]*color: var\(--rg-primary\)/, /h2 \{[^}]*color: var\(--rg-primary\)/,
       /th \{ background: var\(--rg-primary\)/, /tfoot td \{[^}]*background: var\(--rg-tint\)/, /\.badge \{[^}]*background: var\(--rg-badge-bg\)/,
@@ -173,16 +174,16 @@ describe('Reports and exports', () => {
     }
   });
 
-  test('Warehouse report uses the warehouse navy and amber theme', async () => {
+  test('Warehouse report uses the warehouse charcoal and gold theme', async () => {
     for (const contents of ['summary', 'full']) {
       const { html } = await env.ok('reports.html', Object.assign({ contents }, DEC, WH));
       assert.match(html, new RegExp(`<body class="site-warehouse contents-${contents}">`));
       assert.match(html, /Warehouse Inventory Report/);
-      for (const token of ['--rg-primary: #1E3A5F;', '--rg-dark: #152A45;', '--rg-light: #2F5D8A;', '--rg-accent: #E0A100;',
-        '--rg-tint: #E7EEF6;', '--rg-cream: #FFF4D6;']) {
+      for (const token of ['--rg-primary: #2E2A2A;', '--rg-dark: #171515;', '--rg-light: #4A4444;', '--rg-accent: #B8862B;',
+        '--rg-tint: #EFECE8;', '--rg-cream: #F8EFD9;']) {
         assert.ok(html.includes(token), `missing ${token}`);
       }
-      assert.ok(!/#245C45|#E8F0EA|#1B4734/i.test(html), 'no canteen green in the warehouse report');
+      assert.ok(!/#91232C|#F7E9E8|#741923/i.test(html), 'no canteen crimson in the warehouse report');
       if (contents === 'full') {
         assert.match(html, /4\. Stock Out \(Issued\)/);
         const pdf = electronPdf(env, html, 'report-warehouse');

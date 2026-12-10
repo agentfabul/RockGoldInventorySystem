@@ -553,7 +553,6 @@
       const ui = this.siteUi();
       document.getElementById('brand-name').textContent = ui.product;
       document.getElementById('brand-canteen').textContent = this.siteName();
-      document.getElementById('brand-icon').className = `bi bi-${ui.icon}`;
       document.title = `${ui.product} – ${this.siteName()}`;
       document.getElementById('user-name').textContent = this.user.full_name;
       document.getElementById('user-role').textContent = this.roleLabel(this.user.role);

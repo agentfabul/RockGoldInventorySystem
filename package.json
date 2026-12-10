@@ -1,7 +1,7 @@
 {
   "name": "rockgold-inventory",
   "productName": "RockGold Inventory",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Offline desktop canteen inventory management system",
   "main": "electron/main.js",
   "author": "RockGold Trading",

@@ -79,7 +79,7 @@ adjustments, monthly closing, reports):
 
 | | Canteen | Warehouse |
 |---|---|---|
-| Look | Forest green | Steel blue and amber, with a *Warehouse* badge on every page |
+| Look | Rock Gold crimson, with the company logo | Rock Gold charcoal and gold, with a *Warehouse* badge on every page |
 | Grouping | Categories | **Sections** (Office/Canteen, Truck/Service by default) |
 | Unit price | Required | Optional (blank is recorded as 0) |
 | Stock Out | Purpose | **Issued to** (required) and purpose |

@@ -249,7 +249,7 @@ function createWindow({ hidden = false } = {}) {
   const st = loadWindowState();
   mainWindow = new BrowserWindow({
     x: st.x, y: st.y, width: st.width, height: st.height, minWidth: 1024, minHeight: 700,
-    show: false, backgroundColor: '#F7F8F7', title: 'RockGold Inventory',
+    show: false, backgroundColor: '#F7F6F3', title: 'RockGold Inventory',
     icon: ICON_FILE,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
