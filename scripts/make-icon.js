@@ -1,7 +1,7 @@
 'use strict';
 /**
  * Generates build/icon.png (512px) and build/icon.ico (16–256px, PNG-compressed entries)
- * from the desktop icon artwork in build/app-icon.png (1024px, transparent corners):
+ * from the desktop icon artwork in build/app-icon.png (1024px, transparent outside the rounded tile):
  * the red Rock Gold box with the "R" seal on a dark rounded tile with a gold border.
  * Run with: npm run icon
  */
