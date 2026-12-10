@@ -386,16 +386,31 @@ npm test             # backend/security tests and the Electron PDF smoke test
 npm run test:all      # backend/security suite plus the Playwright TypeScript app flow
 npm run test:e2e      # only the Playwright desktop app automation
 npm run typecheck:e2e # type-check the Playwright TypeScript files
-npm run test:ui      # Playwright UI test against the packaged v1.4.0 app
+npm run test:ui      # Playwright UI test against the packaged app (run npm run pack first)
+npm run test:lan     # two app instances on this PC: LAN server + client, pairing, banners (temp folders only)
 npm run test:ui:source # opt-in legacy smoke test for the source checkout
 npm run dist         # build dist/RockGoldInventory-Setup-x.y.z.exe and RockGoldInventory-Portable-x.y.z.exe
 npm run icon         # regenerate build/icon.ico and icon.png from build/app-icon.png (1024px, transparent background)
 ```
 
-The Playwright run launches the packaged v1.4.0 executable from `dist/1.4.0/win-unpacked/` with a temporary user-data folder,
-creates sample stock through the UI, opens each primary screen and Settings tab, checks for renderer errors and narrow-window overflow,
-and verifies login rejection. It automates Electron's bundled Chromium. Failure traces, screenshots and the HTML report are written under
+The Playwright run copies the packaged app from `dist/win-unpacked/` (built by `npm run pack`) to a temporary folder,
+or from the folder in `RGI_E2E_APP_DIR` (for example `$env:RGI_E2E_APP_DIR = "dist/release-1.4.2/win-unpacked"`).
+It starts it with `--user-data-dir` pointing at a temporary data folder, so it never touches your real data and runs even while
+RockGold Inventory is open. It checks that the test database was created there, sets up the app, creates sample stock through the UI,
+opens each primary screen and Settings tab, checks the version, renderer errors and narrow-window overflow, and verifies login rejection.
+It automates Electron's bundled Chromium. Failure traces, screenshots and the HTML report are written under
 `test-results/` and `playwright-report/`.
+
+**Running two copies on one PC** (for example to try LAN mode by hand): give each copy its own data folder with
+`--user-data-dir`. Setting `APPDATA` does not work: Electron asks Windows for the AppData folder directly, so both copies
+would use the real data folder and the second one would quit at once.
+```powershell
+$exe = "dist\win-unpacked\RockGold Inventory.exe"
+Start-Process $exe -ArgumentList '--user-data-dir="C:\RGTest\server"'
+Start-Process $exe -ArgumentList '--user-data-dir="C:\RGTest\client"'
+```
+Make one the LAN server (Settings → Network) and choose **Another PC** in the other. If the server is not listed, enter
+address `127.0.0.1`, port `4500` and the pairing code. Delete `C:\RGTest` afterwards.
 
 **Security model:** `contextIsolation: true`, `nodeIntegration: false` and `sandbox: true`.
 Strict Content-Security-Policy. Every non-`file:` request is cancelled, and navigation or new windows are blocked.
