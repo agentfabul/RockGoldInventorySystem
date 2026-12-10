@@ -365,11 +365,20 @@ docs/                 ARCHITECTURE.md (bug map), BUGS.md (bug log), adr/, manual
 ```powershell
 npm install          # also copies Bootstrap / icons / Chart.js into frontend/vendor
 npm start            # run the app
-npm test             # all automated tests (temporary databases; includes Electron PDF + UI runs)
-npm run test:ui      # only the end-to-end UI smoke test (screenshots in ./test-screenshots)
+npm test             # backend/security tests and the Electron PDF smoke test
+npm run test:all      # backend/security suite plus the Playwright TypeScript app flow
+npm run test:e2e      # only the Playwright desktop app automation
+npm run typecheck:e2e # type-check the Playwright TypeScript files
+npm run test:ui      # Playwright UI test against the packaged v1.4.0 app
+npm run test:ui:source # opt-in legacy smoke test for the source checkout
 npm run dist         # build dist/RockGoldInventory-Setup-x.y.z.exe and RockGoldInventory-Portable-x.y.z.exe
 npm run icon         # regenerate build/icon.ico and icon.png
 ```
+
+The Playwright run launches the packaged v1.4.0 executable from `dist/1.4.0/win-unpacked/` with a temporary user-data folder,
+creates sample stock through the UI, opens each primary screen and Settings tab, checks for renderer errors and narrow-window overflow,
+and verifies login rejection. It automates Electron's bundled Chromium. Failure traces, screenshots and the HTML report are written under
+`test-results/` and `playwright-report/`.
 
 **Security model:** `contextIsolation: true`, `nodeIntegration: false` and `sandbox: true`.
 Strict Content-Security-Policy. Every non-`file:` request is cancelled, and navigation or new windows are blocked.
