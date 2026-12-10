@@ -209,69 +209,100 @@ Rows without a section go to "Unassigned"; rows without a cost are valued at 0.
 
 ## 9. Setting up LAN mode (several PCs)
 
-From version 1.3.0, several PCs on the same office network can share one inventory. One PC is the **server**.
+Several PCs on the same office network can share one inventory. One PC is the **server** (the *main PC*).
 It keeps the database and works normally. The other PCs are **clients**. They use the server's data and keep
 nothing locally. Without this setup every PC works offline with its own data, as before.
-**All PCs must run the same version** (for example 1.3.x everywhere). The design is in
-[docs/adr/0004-lan-mode.md](docs/adr/0004-lan-mode.md).
+**All PCs must run the same version** (for example 1.4.x everywhere). The design is in
+[docs/adr/0004-lan-mode.md](docs/adr/0004-lan-mode.md) and, from version 1.4.0,
+[docs/adr/0005-easy-lan-pairing.md](docs/adr/0005-easy-lan-pairing.md).
 
 **The server PC**
 1. Choose a PC that is on during working hours, and install RockGold Inventory with the **installer**, not the portable exe.
-2. **Give it a fixed IP address.** In the office router, add a **DHCP reservation** (often under LAN → DHCP →
-   Address reservation) for this PC. The clients save the IP, so it must not change.
-3. Make sure Windows treats the office network as **Private**: Settings → Network & internet → Wi-Fi or Ethernet →
-   Network profile type → **Private network**.
-4. Sign in as an administrator and go to **Settings → Network → Start LAN server**. Leave **Start automatically**
-   on, so the server starts whenever the app opens, even before anyone signs in. The Network tab shows the
-   server's IP address, port (default 4500; the installer's firewall rule covers port 4500 only, so a custom port needs the rule edited or the Windows prompt accepted), **pairing code** and **fingerprint**. You need them for each client.
+2. Make sure Windows treats the office network as **Private**: Settings → Network & internet → Wi-Fi or Ethernet →
+   Network profile type → **Private network**. Client PCs cannot find the server on a Public network.
+3. Sign in as an administrator and go to **Settings → Network → Start LAN server**. Leave **Start automatically**
+   on, so the server starts whenever the app opens, even before anyone signs in.
+4. Under **This PC as server**, choose:
+   - **Start with Windows**: RockGold Inventory opens in the tray when you sign in to Windows, so clients can
+     connect again after a restart. (Not available when the app runs from source code.)
+   - **Keep this PC awake while serving** (on by default): Windows does not go to sleep while the LAN server runs.
+     The screen can still turn off.
 5. **Windows Firewall.** When the installer runs with admin rights (you chose *Anyone who uses this computer*,
-   or ran it as administrator), it adds the inbound rule **RockGold Inventory (LAN)** for **Private networks
-   only**. The default per-user install has no admin rights, so the rule is skipped and the install still
-   finishes. Windows then shows *"Windows Defender Firewall has blocked some features of this app"* the first
-   time the server starts. An administrator ticks **Private networks only** (never Public) and clicks **Allow access**.
+   or ran it as administrator), it adds two inbound rules for **Private networks and the local subnet only**:
+   **RockGold Inventory (LAN)** for TCP port 4500 (the server) and **RockGold Inventory (LAN discovery)** for
+   UDP port 4501 (so clients can find the server). The default per-user install has no admin rights, so the rules
+   are skipped and the install still finishes. Windows then shows *"Windows Defender Firewall has blocked some
+   features of this app"* the first time the server starts. An administrator ticks **Private networks only**
+   (never Public) and clicks **Allow access**.
    - If someone clicked **Cancel**, Windows blocks the app. Go to Windows Security → Firewall & network protection →
      **Allow an app through firewall** → Change settings, find RockGold Inventory and tick **Private** only.
-   - Or add the rule yourself in a Command Prompt opened **as administrator** (default install folder shown):
+   - Or add the rules yourself in a Command Prompt opened **as administrator** (default install folder shown):
      ```
      netsh advfirewall firewall add rule name="RockGold Inventory (LAN)" dir=in action=allow program="%LOCALAPPDATA%\Programs\RockGold Inventory\RockGold Inventory.exe" protocol=TCP localport=4500 remoteip=localsubnet profile=private
+     netsh advfirewall firewall add rule name="RockGold Inventory (LAN discovery)" dir=in action=allow program="%LOCALAPPDATA%\Programs\RockGold Inventory\RockGold Inventory.exe" protocol=UDP localport=4501 remoteip=localsubnet profile=private
      ```
-6. **Keep the app open.** Clients can only work while RockGold Inventory is open on the server PC. Closing it
-   warns that clients will be disconnected. In Windows power settings, stop the PC from sleeping.
+   - The rules cover the default port 4500 only. A custom port needs the TCP rule edited or the Windows prompt accepted.
+6. **The server keeps running in the tray.** While the LAN server runs, closing the window does not stop it: the app
+   moves to the tray (the icon next to the clock) and says *"RockGold Inventory is still running so other PCs can
+   connect."* the first time. Right-click the tray icon for **Open RockGold Inventory**, the status
+   (*LAN server running on port 4500 · 2 PCs connected*) and **Quit**. **Quit** stops the server; if client PCs
+   were active in the last 5 minutes it asks first, because they are disconnected until the app is open again.
+   The automatic close backup is made when you quit, not when the window only goes to the tray.
+   When a client PC asks to connect while the window is in the tray or minimized, Windows shows *"<PC name> wants
+   to connect to RockGold Inventory. Open the app to approve."* and the tray icon blinks. Click the notification
+   or the tray icon: the window opens with the approval popup (the match code is shown only there).
 
 **Client PCs**
 1. Install RockGold Inventory (installer or portable). Clients only connect out, so they need no firewall rule.
-2. On the login screen, or the first-run setup screen, click the **Connection** link
-   (*Connected to: This PC (offline)*) and choose **Connect to a LAN server**.
-3. Enter the server's IP address, the port and the **pairing code** from the server's Network tab, then click **Test connection**.
-4. **Check the fingerprint.** It must match the fingerprint on the server's Network tab exactly. If it does not,
-   do not save: another device is answering at that address.
-5. Save. The app reloads in client mode. Sign in with an account that exists **on the server**. The top bar shows `LAN · <server name>`.
+2. On a new PC, choose **Another PC** in the first-run setup. On a PC that is already set up, click **Change**
+   next to *Connected to: This PC (offline)* under the sign-in form and choose **Connect to a LAN server**.
+3. The app searches the network and lists the servers it finds. Pick the server.
+4. **Approve on the server.** The server PC shows a popup with the client's PC name, its IP address and a
+   **6-digit match code**. The client shows a code too. Check that **both codes are the same**, then an
+   administrator clicks **Approve** on the server (an administrator who is not signed in there enters their username
+   and password in the popup). If the codes differ, click **Deny**: another device may be in between. A request
+   expires after 3 minutes.
+5. The client reloads in client mode. Sign in with an account that exists **on the server**. The top bar shows `LAN · <server name>`.
 
+- **Server not in the list?** Check that the server PC is on, RockGold Inventory is open there (or in its tray) and
+  the LAN server is running, that both PCs are on the same network, and that the network is **Private** on both.
+  Then click **Search again**.
+- **Manual fallback** (for example when UDP 4501 is blocked by the firewall): click **Enter address manually**,
+  type the server's IP address and port and the **pairing code** from the server's Network tab, then click
+  **Test connection**. **Check the fingerprint**: it must match the fingerprint on the server's Network tab exactly. If it does not, do not save: another device is answering at that address.
+- **The server's IP address changed?** An approved client looks for its server again by itself and keeps working
+  at the new address (it accepts only the same server certificate). A fixed address (a **DHCP reservation** in the
+  office router) is still a good idea, above all for clients paired with the pairing code.
+- **Approved PCs** on the server's Network tab lists the PCs approved in the popup. **Remove PC** stops that PC at
+  once; it must be approved again. **New pairing code** affects only PCs that were connected with the pairing
+  code: approved PCs keep working.
 - The client's own offline data is not used or changed. **Connection → Offline (this PC)** brings it back.
-- If the server cannot be reached, a banner says so and nothing is saved. Check that the server PC is on and the app is open there.
-- After **New pairing code** on the server, or if the client reports that the server certificate changed,
-  connect each client again with the new code and fingerprint.
+- If the server cannot be reached, a banner says so and nothing is saved.
 
 **Backups in LAN mode**
 - All shared data is on the server PC, so backups are made there. Automatic backups run on the server, and
   **Backup now…** and **Restore** are only available on the server, not on clients.
 - **Copy a backup to a USB drive from the server PC regularly** (see [section 6](#6-backup-and-restore)).
-- The pairing code and certificate (`%APPDATA%\RockGold Inventory\lan\`) are not included in backups, so restoring a backup does not change which PCs can connect.
+- The pairing code, the certificate and the list of approved PCs (`%APPDATA%\RockGold Inventory\lan\`) are not
+  included in backups, so restoring a backup does not change which PCs can connect.
 
 **Portable exe as the server:** it works, but the portable exe runs from a temporary folder that changes with
-every version. The installer's firewall rule doesn't cover it, so Windows asks again after each update. Use the
+every version. The installer's firewall rules don't cover it, so Windows asks again after each update. Use the
 installer on the server PC.
 
 ## 10. Updating to a new version without losing data
 
 1. Make a backup to a USB drive first (Settings → Backup & Restore → Backup now…).
 2. Close the app and run the new `RockGoldInventory-Setup-x.y.z.exe`. It installs over the old version.
+   On a **LAN server PC** (1.4.0+), closing the window only moves the app to the tray: right-click the tray icon
+   and choose **Quit**, so the close backup is made before you install.
 3. Your data in `%APPDATA%\RockGold Inventory` is **not touched** by installing, updating or uninstalling.
    On first start the database is upgraded automatically through versioned migrations.
 4. If a backup was made by a newer version, an older version refuses to open it rather than damage it.
 5. **LAN mode:** update the server PC and every client PC to the same version. A client on a different version
    is refused with *"Update RockGold Inventory on this PC and the server to the same version."*
-   Updating keeps the firewall rule, the LAN settings and each client's connection.
+   Updating keeps the firewall rules, the LAN settings (including Start with Windows) and each client's connection.
+   Updating from 1.3.x to 1.4.0 adds the second firewall rule (UDP 4501) when the installer has admin rights.
 
 **Upgrading from "Canteen Stock" (1.1.0 or older) to RockGold Inventory 1.2.0+**
 - The installer replaces Canteen Stock: one app, one shortcut, now called *RockGold Inventory*.
@@ -293,8 +324,10 @@ installer on the server PC.
 | "Not enough stock" on Stock Out | The quantity is more than the usable stock on that date. Expired batches and batches bought after that date don't count. Discard expired stock with an Expired adjustment. |
 | Numbers look wrong | Open **Settings → Diagnostics → Run check**. It compares the ledger with the batches for every item. |
 | The app does not start / shows "Database error" | Restart Windows, then try again. If the database is damaged, reinstall and restore the newest `.csbak` from `%APPDATA%\RockGold Inventory\backups`. |
-| Opening the app twice | Only one copy runs. Opening it again brings the existing window to the front. |
-| LAN client: "Cannot reach the server at …" | Check that the server PC is on, RockGold Inventory is open there and the LAN server is running (Settings → Network). Check the IP has not changed (DHCP reservation) and the firewall rule allows **Private** networks ([section 9](#9-setting-up-lan-mode-several-pcs)). Both PCs must be on the same network. |
+| Opening the app twice | Only one copy runs. Opening it again brings the existing window to the front, also when it is in the tray. |
+| LAN server: the window closed but the app is still running | That is intended: while the LAN server runs, the app stays in the tray so client PCs can keep working. Right-click the tray icon → **Open RockGold Inventory**, or **Quit** to stop it ([section 9](#9-setting-up-lan-mode-several-pcs)). |
+| LAN client: the server is not in the list | Check the server is running (also in the tray), both PCs are on the same **Private** network and the firewall allows UDP 4501 on the server. Otherwise use **Enter address manually** ([section 9](#9-setting-up-lan-mode-several-pcs)). |
+| LAN client: "Cannot reach the server at …" | Check that the server PC is on, RockGold Inventory is open there (or in its tray) and the LAN server is running (Settings → Network). An approved client finds the server at a new IP address by itself; a client paired with the pairing code needs a fixed IP (DHCP reservation). Check the firewall rules allow **Private** networks ([section 9](#9-setting-up-lan-mode-several-pcs)). Both PCs must be on the same network. |
 | Restore refused: "checksum mismatch" | The backup file is damaged (for example, the USB drive was removed while it was copying). Use another backup. |
 
 ## 12. For developers
@@ -305,13 +338,15 @@ which maps each screen to its frontend file, API actions and backend service. Lo
 ```
 frontend/             UI: index.html, css/, js/ (api.js client, app.js shell, ui-kit.js, pages/*.js), vendor/
 electron/             desktop shell
-  main.js             window, security, IPC bridge, automatic backups
+  main.js             window, security, IPC bridge, automatic backups, close / tray / quit sequence
+  server-pc.js        LAN server PC options: tray, Start with Windows, keep awake (server-pc.json)
   preload.js          exposes only window.api.call(action, payload)
 backend/
   api/
     actions.js        API catalogue: every action name → service function + access level
     desktop-actions.js  actions that need Electron: save dialogs, PDF, print, backup/restore, import picker
     router.js         login and role check, transaction + request-ID idempotency, error mapping
+    server-pc-actions.js  lan.serverOptions / lan.setServerOptions (server PC options, ADR 0005)
   services/           business logic (inventory, initialStock, additionalStock, newItem, purchase, stockOut,
                       batch (FIFO), ledger, adjustment, monthly, dashboard, report, excel, supplier,
                       category, auth, backup, import, audit, settings, util)
@@ -320,8 +355,9 @@ tests/
   backend/            logic tests through the real API router (node:test)
   security/           offline and hardening checks; also launches the e2e UI smoke test
   e2e/                Electron UI smoke test and PDF smoke test
+  desktop/            server PC options: tray, close / quit sequence (real Electron), Start with Windows (faked)
   helpers.js          temporary database + API test client
-build/                icons and electron-builder config
+build/                icons, electron-builder config, installer.nsh (firewall rules)
 scripts/              vendor copy, icon generator
 docs/                 ARCHITECTURE.md (bug map), BUGS.md (bug log), adr/, manual UI test checklist
 ```

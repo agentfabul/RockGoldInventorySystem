@@ -53,10 +53,12 @@ describe('Remote action allowlist', () => {
     }
   });
 
-  test('not reachable: setup.complete, connection.*, lan.*, dialogs, backups, app.info', () => {
+  test('not reachable: setup.complete, connection.*, lan.* (also the ADR 0005 pairing and device actions), dialogs, backups, app.info', () => {
     const reachable = new Set(fullRouter().remoteReachable());
     for (const name of ['setup.complete', 'connection.get', 'connection.test', 'connection.useServer', 'connection.useOffline',
       'lan.status', 'lan.pairingCode', 'lan.start', 'lan.stop', 'lan.newPairingCode', 'app.info', 'files.reveal',
+      'lan.discover', 'lan.pairStart', 'lan.pairStatus', 'lan.pairCancel', 'lan.pairRequests', 'lan.pairApprove', 'lan.pairDeny',
+      'lan.devices', 'lan.removeDevice',
       'reports.exportPdf', 'reports.exportExcel', 'reports.print', 'import.chooseFile',
       'backup.info', 'backup.now', 'backup.chooseRestore', 'backup.inspect', 'backup.restore', 'backup.openFolder']) {
       assert.ok(!reachable.has(name), `${name} must not be reachable remotely`);

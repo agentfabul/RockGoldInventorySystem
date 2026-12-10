@@ -11,6 +11,8 @@
     "backend/**/*",
     "frontend/**/*",
     "package.json",
+    "build/icon.ico",
+    "build/icon.png",
     "!**/*.map",
     "!node_modules/better-sqlite3/{src,deps,docs,benchmark,test}/**",
     "!node_modules/better-sqlite3/prebuilds/{darwin,linux,linuxmusl}-*.node",

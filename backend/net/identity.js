@@ -2,7 +2,8 @@
 /**
  * LAN server identity, stored in userData/lan/ (never in backups):
  *   key.pem / cert.pem  self-signed TLS certificate (ECDSA P-256, SHA-256), made on first server start
- *   pairing.json        the pairing code clients must know
+ *   pairing.json        the pairing code clients must know (1.3.0 path)
+ *   devices.json        approved devices (ADR 0005, see devices.js), written with writePrivate as well
  *
  * The certificate is built with Node's crypto only (a small DER encoder below), so there is
  * no extra dependency and it works the same under Electron's BoringSSL.
@@ -206,6 +207,6 @@ function proofMatches(given, expected) {
 
 module.exports = {
   generateCertificate, fingerprintOf, normalizeFingerprint, canonicalFingerprint, loadOrCreateCertificate,
-  loadOrCreatePairingCode, rotatePairingCode, normalizePairingCode, pairingProof, proofMatches,
+  loadOrCreatePairingCode, rotatePairingCode, normalizePairingCode, pairingProof, proofMatches, writePrivate,
   PAIRING_ALPHABET, PAIRING_LENGTH
 };

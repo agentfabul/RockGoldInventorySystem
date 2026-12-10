@@ -44,11 +44,14 @@ describe('Offline operation and security hardening', () => {
     const preload = fs.readFileSync(path.join(root, 'electron', 'preload.js'), 'utf8');
     assert.match(preload, /exposeInMainWorld\('api', Object\.freeze\(\{ call \}\)\)/);
     // LAN mode (ADR 0004): only backend/net/ may use network modules; the LAN server listens only in server mode
-    // (tests/net/offline-no-listen.test.js). Nothing anywhere may use fetch() or dns/dgram.
+    // (tests/net/offline-no-listen.test.js). Nothing anywhere may use fetch() or dns. dgram (UDP) only in
+    // backend/net/discovery.js (ADR 0005 discovery on UDP 4501, answered only while the LAN server runs).
     const netDir = path.join(root, 'backend', 'net') + path.sep;
+    const discoveryFile = path.join(root, 'backend', 'net', 'discovery.js');
     for (const f of [...walk(path.join(root, 'backend')), ...walk(path.join(root, 'electron'))].filter((x) => x.endsWith('.js'))) {
       const src = fs.readFileSync(f, 'utf8');
       if (!f.startsWith(netDir)) assert.ok(!/require\(['"](node:)?(https?|net|dns|tls|dgram)['"]\)/.test(src), `network module required in ${f}`);
+      else if (path.resolve(f) === path.resolve(discoveryFile)) assert.ok(!/require\(['"](node:)?dns['"]\)/.test(src), `unexpected network module in ${f}`);
       else assert.ok(!/require\(['"](node:)?(dns|dgram)['"]\)/.test(src), `unexpected network module in ${f}`);
       assert.ok(!/\bfetch\(/.test(src), `fetch() used in ${f}`);
     }

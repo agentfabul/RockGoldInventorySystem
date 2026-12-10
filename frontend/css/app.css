@@ -272,6 +272,29 @@ legend.form-label { float: none; width: auto; font-size: 12.5px; margin-bottom: 
 .kv dd .fp { font-size: 13px; gap: 2px 7px; } /* Connection dialog: the same 2 rows of 8 as the server screen, without overflowing */
 @media (min-width: 576px) { .net-auto { margin-top: 28px; } }
 
+/* ---------- Easy LAN pairing (ADR 0005): server list, match code, approval popup, server-PC options ---------- */
+.server-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.server-item { display: flex; align-items: flex-start; gap: 12px; width: 100%; min-height: 44px; padding: 10px 12px; text-align: left;
+  border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--charcoal); }
+.server-item:hover, .server-item:focus-visible { border-color: var(--forest); background: var(--sage); }
+.server-item:focus-visible { outline: 2px solid var(--forest); outline-offset: 2px; }
+.server-item .si-ic { font-size: 20px; color: var(--forest); flex: none; }
+.server-item .si-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.server-item .si-go { align-self: center; color: var(--muted); flex: none; }
+.server-item[aria-disabled="true"], .server-item[aria-disabled="true"]:hover { cursor: not-allowed; border-color: var(--border); background: #F7F8F7; }
+.server-item[aria-disabled="true"] .si-ic { color: var(--muted); }
+.si-why { color: #9b1c1c; margin-top: 2px; }
+.find-empty { border: 1px dashed var(--border); border-radius: 10px; padding: 12px 14px; background: #FAFBFA; }
+.find-empty ul { padding-left: 1.1rem; }
+.find-empty li + li { margin-top: 2px; }
+.pair-wait { text-align: center; padding: 4px 0; }
+.pair-code { font-family: Consolas, "Cascadia Mono", monospace; font-size: 40px; font-weight: 700; letter-spacing: .12em; line-height: 1.15; color: var(--charcoal); white-space: nowrap; }
+.pair-code-box { text-align: center; border: 1px solid var(--border); border-radius: 12px; background: var(--sage); padding: 10px; margin: 6px 0 12px; }
+.finder [tabindex="-1"]:focus, #net-dev-h:focus { outline: none; } /* headings focused only to move the screen reader there */
+.login-notyou { font-size: 12.5px; font-weight: 600; }
+.net-opt + .net-opt { margin-top: 14px; }
+@media (prefers-reduced-motion: reduce) { .pair-wait .spinner-grow { animation: none; } }
+
 @media (max-width: 1280px) {
   .sidebar { width: 200px; }
   .global-search input { width: 160px; }

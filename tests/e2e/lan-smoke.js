@@ -3,6 +3,10 @@
  * Two-instance LAN end-to-end test (ADR 0004): one real app instance is the LAN server, a second one on the
  * same machine is the LAN client. Both use temporary user-data folders (never %APPDATA%) and the server binds
  * to 127.0.0.1, so Windows Firewall does not ask anything.
+ * ADR 0005 part: discovery on a random loopback UDP port (never 4501, never a broadcast), "Another PC" → server list,
+ * approve-on-server pairing (same 6-digit code on both screens, Deny, Approve), Approved PCs, Remove →
+ * "no longer approved" banner → Find server → approved again, close-to-tray while serving, tray Quit. Then a fresh
+ * client PC uses the 1.3.0 fallback (address + pairing code) for the rest of the run.
  *
  *   node tests/e2e/lan-smoke.js [screenshotsDir] [--root <scratch folder>] [--keep]
  *
@@ -12,6 +16,7 @@
 const fs = require('fs');
 const os = require('os');
 const net = require('net');
+const dgram = require('dgram');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 
@@ -76,6 +81,29 @@ function listening(pid) {
     }
   }
   return out;
+}
+
+/** Bound UDP sockets of a process (Windows netstat): local addresses like "127.0.0.1:54321". */
+function udpBound(pid) {
+  if (process.platform !== 'win32') return [];
+  const out = [];
+  for (const proto of ['UDP', 'UDPv6']) {
+    const text = execFileSync('netstat', ['-ano', '-p', proto], { encoding: 'utf8' });
+    for (const line of text.split(/\r?\n/)) {
+      const c = line.trim().split(/\s+/);
+      if (c.length >= 4 && /^UDP/i.test(c[0]) && Number(c[c.length - 1]) === pid) out.push(c[1]);
+    }
+  }
+  return out;
+}
+
+/** A UDP port on 127.0.0.1 that nothing listens on right now (a discovery that finds nobody). */
+function freeUdpPort() {
+  return new Promise((resolve, reject) => {
+    const s = dgram.createSocket('udp4');
+    s.once('error', reject);
+    s.bind(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+  });
 }
 
 class Instance {
@@ -184,7 +212,8 @@ const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
 
 /* ------------------------------------------------------------ renderer snippets */
 const setupAdmin = (canteen, user, pass) => `
-  await __t.waitFor('#setup-form [name=canteenName]', 30000);
+  const first = await __t.waitFor('#setup-main, #setup-form [name=canteenName]', 30000);
+  if (first.id === 'setup-main') { first.click(); await __t.waitFor('#setup-form [name=canteenName]'); }
   __t.set('#setup-form [name=canteenName]', ${JSON.stringify(canteen)}); document.querySelector('#setup-form [type=submit]').click();
   await __t.waitFor('#setup-form [name=fullName]');
   __t.set('#setup-form [name=fullName]', 'Ada Admin'); __t.set('#setup-form [name=username]', ${JSON.stringify(user)});
@@ -216,6 +245,9 @@ const fillAndTest = (port, code) => `
   await __t.waitFor('.modal.show #cn-form'); await __t.sleep(300);
   if (!document.querySelector('#cn-lan').checked) document.querySelector('#cn-lan').click();
   await __t.sleep(100);
+  // The dialog starts with the servers found on the network (ADR 0005); this test uses the manual address form.
+  if (document.querySelector('#cn-fields').hidden) (await __t.waitFor('#cn-find #fs-manual')).click();
+  await __t.sleep(100);
   __t.set('#cn-host', '127.0.0.1'); __t.set('#cn-port', '${port}'); __t.set('#cn-code', ${JSON.stringify(code)});
   document.querySelector('#cn-test').click();
   const res = await __t.waitFor('#cn-result .alert', 20000); await __t.sleep(200);
@@ -246,7 +278,7 @@ async function run() {
   const port = await freePort();
   console.log(`LAN two-instance smoke test\n  scratch: ${root}\n  port: ${port}\n`);
   const server = await new Instance('server', dirs.server, dirs.serverExports).start();
-  const client = await new Instance('client', dirs.client, dirs.clientExports).start();
+  let client = await new Instance('client', dirs.client, dirs.clientExports).start();
   const S = { code: null, fp: null, name: null };
 
   /* ---------------- server: setup and Start LAN server ---------------- */
@@ -311,11 +343,203 @@ async function run() {
   });
   await server.shot('lan-02-server-copy-toast');
 
+  /* ---------------- ADR 0005: discovery and approve-on-server pairing ---------------- */
+  console.log('Easy pairing (ADR 0005)');
+  await step('server: discovery answers on a random UDP port on 127.0.0.1 only (never 4501)', async () => {
+    const p = await server.main('return h.boundDiscoveryPort();');
+    assert(Number.isInteger(p) && p > 0 && p !== 4501, `discovery port ${p}`);
+    S.udp = p;
+    const st = await server.js(`return API.call('lan.status');`);
+    assert(st.discovery && st.discovery.running && !st.discovery.error, `lan.status.discovery: ${JSON.stringify(st.discovery)}`);
+    const u = udpBound(server.pid);
+    assert(u.includes(`127.0.0.1:${p}`), `the responder socket is not in netstat: ${u.join(', ')}`);
+    assert(!u.some((a) => /:4501$/.test(a) || /^(0\.0\.0\.0|\[::\]|\*):/.test(a)), `UDP sockets on all interfaces or on 4501: ${u.join(', ')}`);
+    return `127.0.0.1:${p}`;
+  });
+  // Nothing answers yet: the client asks an unused loopback port (still a real lan.discover through the backend).
+  await client.main(`h.setDiscoveryPort(${await freeUdpPort()});`);
+  await step('client: setup → "Another PC" with no server answering says "No server found"', async () => {
+    const r = await client.js(`
+      (await __t.waitFor('#setup-other', 30000)).click();
+      await __t.waitFor('#setup-find #fs-title');
+      const e = await __t.waitUntil(() => document.querySelector('#fs-list .find-empty'), 15000, 'No server found');
+      return { text: e.textContent.replace(/\\s+/g, ' ').trim(), manual: !!document.querySelector('#fs-manual') };`);
+    assert(/No server found/.test(r.text) && r.manual, JSON.stringify(r));
+  });
+  await client.main(`h.setDiscoveryPort(${S.udp || 0});`);
+  await step('client: "Search again" finds the server in the list (name, 127.0.0.1:port, version)', async () => {
+    const r = await client.js(`
+      document.querySelector('#fs-search').click();
+      const b = await __t.waitFor('#fs-list [data-server]', 15000); await __t.sleep(200);
+      const found = await API.call('lan.discover', { timeoutMs: 1000 });
+      return { n: document.querySelectorAll('#fs-list [data-server]').length, text: b.textContent.replace(/\\s+/g, ' ').trim(),
+        disabled: b.getAttribute('aria-disabled'), found };`);
+    assert(r.n === 1 && r.disabled === null, `list: ${JSON.stringify(r)}`);
+    assert(r.text.includes(S.name) && r.text.includes(`127.0.0.1:${port}`) && r.text.includes(APP_PKG.version), `row: ${r.text}`);
+    assert(r.found.length === 1 && hex(r.found[0].fingerprint) === hex(S.fp) && r.found[0].port === port && r.found[0].compatible === true, `lan.discover: ${JSON.stringify(r.found)}`);
+    return r.text.slice(0, 80);
+  });
+  await client.shot('lan-02a-client-server-list');
+
+  /** Client: waiting screen after picking the server (or "Try again"). Returns the 6-digit code shown. */
+  const clientWaitCode = `
+    await __t.waitFor('#fs-wait-h', 20000); await __t.sleep(200);
+    return { code: document.querySelector('.finder .pair-code').textContent.replace(/\\D/g, ''), text: document.querySelector('.finder').textContent.replace(/\\s+/g, ' ').trim() };`;
+  /** Server: the approval popup. Returns its code and the pending requests. */
+  const serverPopup = `
+    const btn = await __t.waitFor('.modal.show [data-approve]', 20000); await __t.sleep(300);
+    const el = btn.closest('.modal');
+    return { code: el.querySelector('.pair-code').textContent.replace(/\\D/g, ''), text: el.textContent.replace(/\\s+/g, ' ').trim(),
+      adminAsked: !!el.querySelector('#pr-admin-user'), reqs: await API.call('lan.pairRequests') };`;
+  const auditText = (inst) => inst.js(`return JSON.stringify(await API.call('audit.list', { pageSize: 200 }));`);
+
+  await step('pairing: client asks to join; the server popup shows the same 6-digit code', async () => {
+    const c = await client.js(`(await __t.waitFor('#fs-list [data-server]')).click(); ${clientWaitCode}`);
+    assert(/^\d{6}$/.test(c.code), `client code: ${c.code}`);
+    const s = await server.js(serverPopup, 30000);
+    assert(s.code === c.code, `server popup code ${s.code} != client code ${c.code}`);
+    assert(!s.adminAsked, 'the signed-in administrator was asked for a password');
+    assert(s.reqs.length === 1 && s.reqs[0].code === c.code && s.reqs[0].ip === '127.0.0.1', `lan.pairRequests: ${JSON.stringify(s.reqs)}`);
+    assert(s.text.includes('127.0.0.1'), `popup does not show the IP: ${s.text}`);
+    S.pcName = s.reqs[0].pcName;
+    return `code ${c.code}, PC "${S.pcName}"`;
+  });
+  await server.shot('lan-02b-server-pair-popup');
+  await client.shot('lan-02c-client-waiting');
+  await step('pairing: Deny on the server → the client says denied; nothing saved; audited', async () => {
+    await server.js(`document.querySelector('.modal.show [data-deny]').click();
+      await __t.waitUntil(() => !document.querySelector('.modal.show [data-deny]'), 15000, 'popup closed');`);
+    const r = await client.js(`const a = await __t.waitUntil(() => document.querySelector('.finder .alert-danger'), 15000, 'denied message');
+      return { text: a.textContent.replace(/\\s+/g, ' ').trim(), mode: App.connection.mode, retry: !!document.querySelector('#fs-retry') };`);
+    assert(/denied/i.test(r.text) && r.mode === 'offline' && r.retry, JSON.stringify(r));
+    const nj = path.join(dirs.client, 'network.json');
+    assert(!fs.existsSync(nj) || JSON.parse(fs.readFileSync(nj, 'utf8')).mode !== 'client', 'network.json switched to client after a denial');
+    assert(/LAN_PAIR_DENIED/.test(await auditText(server)), 'no LAN_PAIR_DENIED audit entry');
+    const left = await server.js(`return API.call('lan.pairRequests');`);
+    assert(left.length === 0, `requests still pending: ${JSON.stringify(left)}`);
+    return r.text.slice(0, 80);
+  });
+  await client.shot('lan-02d-client-denied');
+  await step('pairing: Try again → same code on both → Approve → client reloads into client mode', async () => {
+    const c = await client.js(`document.querySelector('#fs-retry').click(); ${clientWaitCode}`);
+    const s = await server.js(serverPopup, 30000);
+    assert(s.code === c.code, `server popup code ${s.code} != client code ${c.code}`);
+    await client.js('window.__beforeReload = true;');
+    await server.js(`document.querySelector('.modal.show [data-approve]').click();
+      await __t.waitUntil(() => !document.querySelector('.modal.show [data-approve]'), 15000, 'popup closed');`);
+    const conn = await client.until(waitClientLogin, 30000);
+    assert(conn.includes(S.name), `auth-conn: ${conn}`);
+    const nj = JSON.parse(fs.readFileSync(path.join(dirs.client, 'network.json'), 'utf8'));
+    assert(nj.mode === 'client' && nj.client.host === '127.0.0.1' && nj.client.port === port && hex(nj.client.fingerprint) === hex(S.fp), `network.json: ${JSON.stringify(Object.assign({}, nj, { client: Object.assign({}, nj.client, { deviceKey: '…' }) }))}`);
+    assert(nj.client.deviceId && /^[A-Za-z0-9_-]{43}$/.test(nj.client.deviceKey) && !nj.client.pairingCode, 'network.json has no device credential (or still a pairing code)');
+    S.deviceId = nj.client.deviceId;
+    // The server keeps only a hash of the device key.
+    const dj = fs.readFileSync(path.join(dirs.server, 'lan', 'devices.json'), 'utf8');
+    assert(dj.includes(nj.client.deviceId) && !dj.includes(nj.client.deviceKey), 'lan/devices.json does not have the device, or stores its key in clear');
+    const paired = await client.js(`return (await API.call('connection.get')).client.paired;`);
+    assert(paired === 'device', `connection.get client.paired = ${paired}`);
+    assert(/LAN_DEVICE_APPROVED/.test(await auditText(server)), 'no LAN_DEVICE_APPROVED audit entry');
+    return `code ${c.code}; ${conn}`;
+  });
+  await client.shot('lan-02e-client-login-after-approval');
+  await step('pairing: the approved client signs in with the server\'s admin account and sees the server\'s data', async () => {
+    const r = await client.js(`await __t.login('${ADMIN.user}', '${ADMIN.pass}');
+      return { badge: document.querySelector('#conn-badge').textContent.trim(), name: document.getElementById('brand-canteen').textContent };`);
+    assert(r.badge.includes('LAN · ') && r.badge.includes(S.name) && /LAN Server Canteen/.test(r.name), JSON.stringify(r));
+    return r.badge;
+  });
+  await step('server: Approved PCs lists the client (name, 127.0.0.1, ONLINE, approved by admin)', async () => {
+    const r = await server.js(`
+      await __t.closeModals(); await App.go('settings', { tab: 'network' }); await __t.idle();
+      await __t.waitUntil(() => document.querySelector('#net-devices [data-remove-device]'), 15000, 'device row');
+      return { table: document.querySelector('#net-devices').textContent.replace(/\\s+/g, ' ').trim(), count: document.querySelector('#net-dev-count').textContent,
+        api: await API.call('lan.devices') };`);
+    assert(r.api.length === 1 && r.api[0].deviceId === S.deviceId && r.api[0].lastIp === '127.0.0.1' && r.api[0].online, `lan.devices: ${JSON.stringify(r.api)}`);
+    assert(r.table.includes(S.pcName) && r.table.includes('127.0.0.1') && r.table.includes('ONLINE') && r.count === '1 PC', `table: ${r.table} (${r.count})`);
+    return r.table.slice(0, 100);
+  });
+  await server.shot('lan-02f-server-approved-pcs');
+
+  /* ---- server window: close hides it to the tray while serving ---- */
+  await step('server: closing the window while serving hides it to the tray; the app keeps serving', async () => {
+    const r = await server.main(`
+      const before = h.serverPc().trayActive();
+      win.close(); await h.sleep(1000);
+      return { before, destroyed: win.isDestroyed(), visible: !win.isDestroyed() && win.isVisible(), tray: h.serverPc().trayActive(), balloons: h.balloons.slice() };`);
+    assert(r.before && r.tray && !r.destroyed && !r.visible, `after close: ${JSON.stringify(r)}`);
+    assert(r.balloons.length === 1 && /still running/.test(r.balloons[0]), `close notice: ${JSON.stringify(r.balloons)}`);
+    assert(server.exitCode === undefined, 'the server process exited');
+    const l = listening(server.pid);
+    assert(l.includes(`127.0.0.1:${port}`), `not listening any more: ${l.join(', ')}`);
+    const ping = await client.js(`await API.call('auth.ping'); return (await API.call('inventory.picker')).length;`);
+    assert(typeof ping === 'number', `client call while the server is in the tray: ${ping}`);
+    // A second close (after reopening) does not show the notice again.
+    const r2 = await server.main(`h.app.emit('second-instance', {}, [process.execPath]); await h.sleep(500); const shown = win.isVisible();
+      win.close(); await h.sleep(800); const hidden = !win.isVisible();
+      h.app.emit('second-instance', {}, [process.execPath]); await h.sleep(500);
+      return { shown, hidden, again: win.isVisible(), balloons: h.balloons.length, loginItemWrites: h.loginItemWrites.length };`);
+    assert(r2.shown && r2.hidden && r2.again && r2.balloons === 1 && r2.loginItemWrites === 0, JSON.stringify(r2));
+    return 'hidden, still listening, client served; reopened';
+  });
+
+  /* ---- Remove → DEVICE_REMOVED banner → Find server → approved again ---- */
+  await step('server: Remove the approved PC → the client shows the "no longer approved" banner', async () => {
+    await server.js(`
+      await App.go('settings', { tab: 'network' }); await __t.idle();
+      (await __t.waitFor('#net-devices [data-remove-device]', 15000)).click();
+      await __t.clickOk();
+      await __t.waitUntil(() => !document.querySelector('#net-devices [data-remove-device]'), 15000, 'row removed');`);
+    const devs = await server.js(`return API.call('lan.devices');`);
+    assert(devs.length === 0, `lan.devices after Remove: ${JSON.stringify(devs)}`);
+    assert(/LAN_DEVICE_REMOVED/.test(await auditText(server)), 'no LAN_DEVICE_REMOVED audit entry');
+    const r = await client.js(`
+      let code = null; try { await API.call('inventory.picker'); } catch (e) { code = e.code; }
+      const b = await __t.waitUntil(() => { const x = document.getElementById('conn-banner'); return !x.hidden && x; }, 20000, 'banner');
+      await __t.sleep(300);
+      return { code, text: b.textContent.replace(/\\s+/g, ' ').trim(), find: !document.getElementById('conn-find').hidden, retry: !document.getElementById('conn-retry').hidden };`, 30000);
+    assert(r.code === 'DEVICE_REMOVED', `next call: ${r.code}`);
+    assert(/no longer approved/i.test(r.text) && r.find && !r.retry, JSON.stringify(r));
+    return r.text.slice(0, 80);
+  });
+  await client.shot('lan-02g-client-device-removed');
+  await step('client: "Find server" from the banner → pick the server → approved again', async () => {
+    const c = await client.js(`
+      document.getElementById('conn-find').click();
+      await __t.waitFor('.modal.show #cn-form', 15000);
+      (await __t.waitFor('.modal.show #fs-list [data-server]', 15000)).click();
+      const adminBox = await __t.waitUntil(() => document.querySelector('.modal.show #fs-wait-h, .modal.show #fs-admin-user'), 20000, 'waiting or admin');
+      if (adminBox.id === 'fs-admin-user') {
+        window.__adminAsked = document.querySelector('#fs-admin-kind').textContent;
+        __t.set('#fs-admin-user', '${ADMIN.user}'); __t.set('#fs-admin-pw', '${ADMIN.pass}'); document.querySelector('#fs-go').click();
+      }
+      ${clientWaitCode.replace("'#fs-wait-h'", "'.modal.show #fs-wait-h'")}`, 40000);
+    const s = await server.js(serverPopup, 30000);
+    assert(s.code === c.code, `server popup code ${s.code} != client code ${c.code}`);
+    await client.js('window.__beforeReload = true;');
+    await server.js(`document.querySelector('.modal.show [data-approve]').click();
+      await __t.waitUntil(() => !document.querySelector('.modal.show [data-approve]'), 15000, 'popup closed');`);
+    await client.until(waitClientLogin, 30000);
+    const r = await client.js(`await __t.login('${ADMIN.user}', '${ADMIN.pass}'); return { banner: !document.getElementById('conn-banner').hidden, n: (await API.call('inventory.picker')).length };`);
+    assert(!r.banner, 'banner still shown after approval');
+    const devs = await server.js(`return API.call('lan.devices');`);
+    assert(devs.length === 1 && devs[0].deviceId !== S.deviceId, `lan.devices: ${JSON.stringify(devs)}`);
+    return `code ${c.code}`;
+  });
+
+  /* ---- the 1.3.0 manual path (address + pairing code) on a fresh client PC ---- */
+  await step('client: quit and start again with an empty user-data folder (a fresh PC)', async () => {
+    await client.quit();
+    fs.rmSync(dirs.client, { recursive: true, force: true });
+    client = await new Instance('client', dirs.client, dirs.clientExports).start();
+    await client.main(`h.setDiscoveryPort(${S.udp || 0});`);
+  });
+
   /* ---------------- client: pair from the setup screen ---------------- */
-  console.log('Client PC');
-  await step('client: setup screen → "This PC will use another PC\'s data" opens the Connection dialog', () => client.js(`
-    const b = await __t.waitFor('#setup-client', 30000);
-    if (!b.textContent.includes("This PC will use another PC's data")) throw new Error('button text: ' + b.textContent);
+  console.log('Client PC (manual address + pairing code)');
+  await step('client: setup screen → "Another PC" → "Enter address manually" opens the Connection dialog', () => client.js(`
+    (await __t.waitFor('#setup-other', 30000)).click();
+    const b = await __t.waitFor('#fs-manual');
+    if (!b.textContent.includes('Enter address manually')) throw new Error('link text: ' + b.textContent);
     b.click(); await __t.waitFor('.modal.show #cn-form'); await __t.sleep(300);
     if (!document.querySelector('#cn-lan').checked) throw new Error('LAN not preselected');`));
   await step('client: wrong pairing code is refused (Test or Save) and nothing is saved', async () => {
@@ -676,11 +900,14 @@ async function run() {
   });
 
   /* ---------------- autoStart: restart the server app ---------------- */
-  await step('server: closing the app warns that clients are connected', async () => {
-    await server.quit();
+  await step('server: tray Quit warns that clients are connected, then really quits', async () => {
+    const tray = await server.main('return h.serverPc().trayActive();');
+    assert(tray, 'no tray icon while the LAN server runs');
+    const code = await server.quit(); // lan-instance.js: the tray's Quit while serving
     const ev = server.events.find((e) => e.type === 'closeWarning');
     assert(ev, 'no close warning although a client was active');
-    return ev.detail;
+    assert(server.exitCode !== undefined, 'the server process is still running');
+    return `exit ${code}; ${ev.detail}`;
   });
   const server2 = await step('server: restarted app listens again before anyone signs in (autoStart)', async () => {
     const s2 = await new Instance('server', dirs.server, dirs.serverExports).start();
@@ -742,7 +969,7 @@ async function run() {
   await step('client H1: the right server administrator switches it to Offline → its (empty) local data is back, no server data', async () => {
     const ok = await tryAdmin(ADMIN.user, ADMIN.pass);
     assert(ok.reloading, JSON.stringify(ok));
-    const r = await client.until(`await __t.waitUntil(() => !window.__beforeReload && App.connection.mode === 'offline' && document.querySelector('#setup-form, #login-form'), 20000, 'offline screen');
+    const r = await client.until(`await __t.waitUntil(() => !window.__beforeReload && App.connection.mode === 'offline' && document.querySelector('#setup-main, #setup-form, #login-form'), 20000, 'offline screen');
       const st = await API.call('setup.status'); return { st, auth: document.querySelector('#auth-conn').textContent.replace(/\\s+/g, ' ').trim() };`, 30000);
     assert(r.st.needsSetup === true, `local database is no longer empty: ${JSON.stringify(r.st)}`);
     assert(/This PC \(offline\)/.test(r.auth), r.auth);

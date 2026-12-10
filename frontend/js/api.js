@@ -12,11 +12,11 @@
   const listeners = { sessionExpired: [], network: [] };
 
   /* LAN client mode: the main process forwards calls to the server PC. These codes describe the link, not the action. */
-  const NETWORK_CODES = { SERVER_UNREACHABLE: 'down', SERVER_CERT_CHANGED: 'cert', SERVER_INCOMPATIBLE: 'incompatible' };
+  const NETWORK_CODES = { SERVER_UNREACHABLE: 'down', SERVER_CERT_CHANGED: 'cert', SERVER_INCOMPATIBLE: 'incompatible', DEVICE_REMOVED: 'removed' };
   /** connection.* and lan.* always run on this PC (connection.test probes other hosts), so they say nothing about the server link. */
   const isLocalOnly = (action) => /^(connection|lan)\./.test(String(action));
 
-  /** Tells the app shell whether the server answered ({type:'up'}) or why it did not ({type:'down'|'cert'|'incompatible', error}). */
+  /** Tells the app shell whether the server answered ({type:'up'}) or why it did not ({type:'down'|'cert'|'incompatible'|'removed', error}). */
   function reportNetwork(action, res) {
     if (!listeners.network.length || isLocalOnly(action)) return;
     let ev = null;
@@ -58,7 +58,7 @@
   window.API = {
     call, raw, ApiError,
     onSessionExpired: (fn) => listeners.sessionExpired.push(fn),
-    /** fn({ type: 'up' | 'down' | 'cert' | 'incompatible', error? }) after every call that reached (or failed to reach) the data. */
+    /** fn({ type: 'up' | 'down' | 'cert' | 'incompatible' | 'removed', error? }) after every call that reached (or failed to reach) the data. */
     onNetwork: (fn) => listeners.network.push(fn)
   };
 })();

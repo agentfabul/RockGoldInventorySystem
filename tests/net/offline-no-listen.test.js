@@ -11,11 +11,13 @@ const { createNetMode } = require('../../backend/net/mode');
 const { tempDir } = require('../helpers');
 
 const tcpServers = () => process.getActiveResourcesInfo().filter((r) => r === 'TCPServerWrap').length;
+const udpSockets = () => process.getActiveResourcesInfo().filter((r) => r === 'UDPWrap').length; // ADR 0005 discovery
 
 describe('Offline mode opens no listening port', () => {
   test('in process: offline init + launch autostart create no server, no certificate, no network.json', async () => {
     const dir = tempDir();
     const before = tcpServers();
+    const udpBefore = udpSockets();
     const m = createNetMode({ userData: dir, appVersion: '1.3.0', schemaVersion: connection.latestVersion(), router: router.createRouter() });
     assert.equal(m.init(), 'offline');
     assert.equal(await m.autoStart(), false);
@@ -32,6 +34,8 @@ describe('Offline mode opens no listening port', () => {
     m2.init();
     assert.equal(await m2.autoStart(), false);
     assert.equal(tcpServers(), before);
+    assert.equal(udpSockets(), udpBefore, 'no discovery socket in Offline mode');
+    assert.equal(m2._responder(), null);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

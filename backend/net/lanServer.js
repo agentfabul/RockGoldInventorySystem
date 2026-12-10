@@ -5,14 +5,25 @@
  *   GET  /rg/hello  public facts for "Test connection" (no secrets)
  *   POST /rg/call   { action, payload, token } with the pairing proof header -> router.dispatch(...)
  *
+ *   POST /rg/pair/start|reveal|status|cancel   approve-on-server pairing (ADR 0005, see pairing.js and protocol.js)
+ *
  * Every call goes through the same router.dispatch with meta.remote = { ip }, so roles, the
  * canteen/warehouse lock, transactions, idempotency and the audit log behave exactly as on the
  * server PC. The router refuses `local` and `serverOnly` actions from remote callers.
  *
+ * Who may call (/rg/call):
+ * - an approved device: X-RG-Device "v1.<deviceId>.<deviceKey>" checked against lan/devices.json (only key hashes
+ *   are stored). A removed device gets DEVICE_REMOVED; an unknown ID or wrong key also counts as a wrong credential.
+ * - otherwise (1.3.0 fallback) the pairing-code proof in X-RG-Pairing.
+ * Sessions are tied to the device that signed in: a token made through device A is refused from anywhere else,
+ * and removing a device ends its sessions (o.deviceSessions, kept by mode.js).
+ *
  * Hardening:
  * - on the raw TCP connection: private source addresses only, blocked IPs dropped, at most 8 connections per IP;
  *   TLS handshake and request headers must arrive within 10 s
- * - pairing proof on every call (constant time); 10 wrong proofs from one IP -> blocked for 15 minutes (audited)
+ * - credentials on every call (constant time); 10 wrong pairing proofs / device keys from one IP -> blocked for
+ *   15 minutes (audited)
+ * - pairing endpoints take no credentials: JSON only, 4 KiB bodies, limits in pairing.js (PAIR_BUSY)
  * - JSON only; body limit 1 MiB, 41 MiB only for import.preview (named in X-RG-Action, which must match the
  *   body); at most 100 MiB of bodies in flight across all requests; 120 s request timeout
  * - no CORS headers, 404 for anything else. Which actions are reachable at all is decided by the router's
@@ -22,7 +33,12 @@ const https = require('https');
 const crypto = require('crypto');
 const { isPrivateAddress, normalize } = require('./ipFilter');
 const { pairingProof, proofMatches } = require('./identity');
+const { parseDeviceHeader } = require('./devices');
+const { createPairingStore } = require('./pairing');
+const { AppError } = require('../services/util');
 const P = require('./protocol');
+
+const PAIR_STATUS = { VALIDATION: 400, PAIR_BUSY: 429, PAIR_MISMATCH: 403, PAIR_EXPIRED: 404, PAIR_DENIED: 403, SERVER_INCOMPATIBLE: 409 };
 
 const JSON_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -50,13 +66,23 @@ const tokenKey = (t) => crypto.createHash('sha256').update(String(t)).digest('he
  * @param o.pairingCode    current pairing code
  * @param o.appVersion, o.schemaVersion, o.serverName
  * @param o.onBlocked      (ip, failures) => void   called when an IP gets blocked (audit)
+ * @param o.devices        device registry (devices.js createDeviceRegistry); without it only the pairing code works
+ * @param o.deviceSessions { bind(token, deviceId), unbind(token), deviceOf(token) }   sessions made through a device (optional)
+ * @param o.onActivity     () => void   after every served call (client count for net.onChange; optional)
+ * @param o.onPairRequest  () => void   a pairing request is now waiting for the administrator (optional)
+ * @param o.onPairPaused   (abandoned) => void   pairing refuses new requests after too many dropped ones (audit; optional)
  * @param o.now            () => ms   clock for tests
  */
 function createLanServer(o) {
   const now = o.now || (() => Date.now());
   let expectedProof = pairingProof(o.pairingCode, o.fingerprint);
   const failures = new Map(); // ip -> { count, blockedUntil }
-  const clients = new Map(); // ip -> { ip, user, lastSeen }
+  const clients = new Map(); // ip -> { ip, user, lastSeen, pcName }
+  const pairing = createPairingStore({
+    fingerprint: o.fingerprint, serverName: o.serverName, appVersion: o.appVersion, schemaVersion: o.schemaVersion, now, onRequest: o.onPairRequest,
+    onPaused: o.onPairPaused
+  });
+  const ds = o.deviceSessions || null;
   const tokenUsers = new Map(); // sha256(token) -> username
   const sockets = new Set();
   const perIp = new Map(); // ip -> open connections
@@ -103,15 +129,52 @@ function createLanServer(o) {
     }
   }
 
-  function seen(ip, action, token, res) {
+  function seen(ip, action, token, res, device) {
     learnUser(action, token, res);
     const prev = clients.get(ip);
     let user = token ? tokenUsers.get(tokenKey(token)) || null : null;
     if (res && res.ok && res.data && res.data.user && (action === 'auth.login' || action === 'setup.complete')) user = res.data.user.username;
     if (action === 'auth.logout' || action === 'auth.lock') user = null;
     else if (!user && prev && token) user = prev.user;
-    clients.set(ip, { ip, user, lastSeen: now() });
+    let pcName = null;
+    if (device && o.devices) { const d = o.devices.get(device); pcName = d ? d.pcName : null; }
+    clients.delete(ip); // keep the map in "least recently seen first" order
+    clients.set(ip, { ip, user, lastSeen: now(), pcName, deviceId: device || null });
     if (clients.size > 500) clients.delete(clients.keys().next().value);
+  }
+
+  /** Sessions made through a device stay with that device (removing it ends them, see mode.js). */
+  function trackSession(device, action, token, res) {
+    if (!ds) return;
+    if (res && res.ok && res.data && res.data.token && action === 'auth.login' && device) ds.bind(res.data.token, device);
+    else if (token && (action === 'auth.logout' || action === 'auth.lock' || (res && !res.ok && res.error && res.error.code === 'SESSION_EXPIRED'))) ds.unbind(token);
+  }
+
+  /**
+   * Checks the caller's credentials. Returns { device: deviceId | null } or sends the refusal and returns null.
+   * An approved device (X-RG-Device) is checked first; the 1.3.0 pairing proof is the fallback.
+   */
+  function authenticateCall(req, res, ip) {
+    const devHeader = req.headers[P.HEADER_DEVICE];
+    if (devHeader !== undefined) {
+      const parsed = parseDeviceHeader(devHeader);
+      const verdict = parsed && o.devices ? o.devices.check(parsed.deviceId, parsed.deviceKey) : 'invalid';
+      if (verdict === 'ok') {
+        failures.delete(ip);
+        o.devices.touch(parsed.deviceId, ip);
+        return { device: parsed.deviceId };
+      }
+      if (verdict === 'invalid' && recordFailure(ip)) { fail(res, 429, 'PAIRING_FAILED', P.MESSAGES.BLOCKED); return null; }
+      fail(res, 403, 'DEVICE_REMOVED', P.MESSAGES.DEVICE_REMOVED);
+      return null;
+    }
+    if (!proofMatches(req.headers[P.HEADER_PAIRING], expectedProof)) {
+      if (recordFailure(ip)) fail(res, 429, 'PAIRING_FAILED', P.MESSAGES.BLOCKED);
+      else fail(res, 403, 'PAIRING_FAILED', P.MESSAGES.PAIRING_FAILED);
+      return null;
+    }
+    failures.delete(ip);
+    return { device: null };
   }
 
   function readJson(req, limit) {
@@ -146,11 +209,8 @@ function createLanServer(o) {
     const left = blockedFor(ip);
     if (left) return fail(res, 429, 'PAIRING_FAILED', P.MESSAGES.BLOCKED);
     if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) return fail(res, 415, 'VALIDATION', 'JSON requests only.');
-    if (!proofMatches(req.headers[P.HEADER_PAIRING], expectedProof)) {
-      if (recordFailure(ip)) return fail(res, 429, 'PAIRING_FAILED', P.MESSAGES.BLOCKED);
-      return fail(res, 403, 'PAIRING_FAILED', P.MESSAGES.PAIRING_FAILED);
-    }
-    failures.delete(ip);
+    const who = authenticateCall(req, res, ip);
+    if (!who) return undefined;
     const theirs = { appVersion: String(req.headers[P.HEADER_VERSION] || ''), schemaVersion: Number(req.headers[P.HEADER_SCHEMA]) };
     if (!P.compatible(theirs, hello())) {
       return fail(res, 409, 'SERVER_INCOMPATIBLE', P.MESSAGES.INCOMPATIBLE,
@@ -170,14 +230,43 @@ function createLanServer(o) {
     const token = typeof body.token === 'string' && body.token.length <= 256 ? body.token : null;
     const payload = body.payload && typeof body.payload === 'object' && !Array.isArray(body.payload) ? body.payload : {};
     let out;
+    const owner = token && ds ? ds.deviceOf(token) : null;
+    if (owner && owner !== who.device) {
+      // A session made through one device is never accepted from another PC (or through the pairing code).
+      out = { ok: false, error: { code: 'SESSION_EXPIRED', message: 'Your session has ended. Please sign in again.' } };
+      seen(ip, body.action, null, out, who.device);
+      return send(res, 200, out);
+    }
     try {
       out = await o.dispatch(body.action, payload, { token, remote: { ip }, extra: {} });
     } catch (e) {
       console.error('[lan] dispatch failed', e);
       out = { ok: false, error: { code: 'INTERNAL', message: 'An unexpected error occurred on the server. Nothing was saved. Please try again.' } };
     }
-    seen(ip, body.action, token, out);
+    trackSession(who.device, body.action, token, out);
+    seen(ip, body.action, token, out, who.device);
+    try { if (o.onActivity) o.onActivity(); } catch (e) { console.error('[lan] onActivity failed', e); }
     return send(res, 200, out);
+  }
+
+  /** POST /rg/pair/*: no credentials; the limits are in pairing.js. */
+  async function handlePair(req, res, ip, url) {
+    if (blockedFor(ip)) return fail(res, 429, 'PAIRING_FAILED', P.MESSAGES.BLOCKED);
+    if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) return fail(res, 415, 'VALIDATION', 'JSON requests only.');
+    let body;
+    try { body = await readJson(req, P.MAX_PAIR_BODY_BYTES); } catch (e) {
+      if (e.status === 413) return fail(res, 413, 'VALIDATION', 'Invalid request.');
+      if (e.status === 503) return fail(res, 503, 'SERVER_BUSY', P.MESSAGES.BUSY);
+      return fail(res, 400, 'VALIDATION', 'Invalid request.');
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return fail(res, 400, 'VALIDATION', 'Invalid request.');
+    const op = { [P.PATH_PAIR_START]: pairing.start, [P.PATH_PAIR_REVEAL]: pairing.reveal, [P.PATH_PAIR_STATUS]: pairing.status, [P.PATH_PAIR_CANCEL]: pairing.cancel }[url];
+    try {
+      return send(res, 200, { ok: true, data: op(ip, body) });
+    } catch (e) {
+      if (e instanceof AppError) return fail(res, PAIR_STATUS[e.code] || 400, e.code, e.message);
+      throw e;
+    }
   }
 
   async function onRequest(req, res) {
@@ -187,6 +276,7 @@ function createLanServer(o) {
     try {
       if (req.method === 'GET' && url === P.PATH_HELLO) return send(res, 200, { ok: true, data: hello() });
       if (req.method === 'POST' && url === P.PATH_CALL) return await handleCall(req, res, ip);
+      if (req.method === 'POST' && P.PAIR_PATHS.includes(url)) return await handlePair(req, res, ip, url);
       return fail(res, 404, 'NOT_FOUND', 'Not found.');
     } catch (e) {
       console.error('[lan] request failed', e);
@@ -258,9 +348,13 @@ function createLanServer(o) {
     /** For tests: open connections per IP and body bytes in flight. */
     _load: () => ({ perIp: Object.fromEntries(perIp), inflight }),
     setPairingCode(code) { expectedProof = pairingProof(code, o.fingerprint); },
-    /** Connected clients, most recent first: [{ ip, user, lastSeen (ms) }]. */
+    /** Connected clients, most recent first: [{ ip, user, lastSeen (ms), pcName, deviceId }]. */
     clients: () => [...clients.values()].sort((a, b) => b.lastSeen - a.lastSeen).map((c) => Object.assign({}, c)),
-    recentClients: (ms) => [...clients.values()].filter((c) => now() - c.lastSeen <= ms).map((c) => Object.assign({}, c))
+    recentClients: (ms) => [...clients.values()].filter((c) => now() - c.lastSeen <= ms).map((c) => Object.assign({}, c)),
+    /** Forgets a removed device's client entries (lan.status, client count). */
+    forgetDevice(deviceId) { for (const [ip, c] of clients) if (c.deviceId === deviceId) clients.delete(ip); },
+    /** Pairing requests (approve-on-server): list, get, approve, deny. */
+    pairing: { list: pairing.list, get: pairing.get, approve: pairing.approve, deny: pairing.deny }
   };
 }
 

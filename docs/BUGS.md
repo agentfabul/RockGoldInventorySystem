@@ -7,9 +7,23 @@ One entry per bug, newest at the top. Use [ARCHITECTURE.md](ARCHITECTURE.md) to 
 
 | ID | Date found | Title | Layer | Files | Status | Fixed in |
 |---|---|---|---|---|---|---|
+| BUG-004 | 2026-12-10 | `npm test` / `npm run test:ui` sent real LAN discovery broadcasts (UDP 4501) onto the office network | build (tests) | tests/e2e/ui-smoke.js (run by tests/security/offline.test.js) | FIXED | uncommitted (pairing QA) |
 | BUG-003 | 2026-12-09 | Network tab lists a virtual adapter's IP (WSL/Hyper-V) first, without the adapter name | api | backend/net/mode.js, frontend/js/pages/settings.js | FIXED | addresses() hides virtual adapters (WSL/Hyper-V, VirtualBox, VMware, Docker, VPN) when a real one exists and lists Wi-Fi/Ethernet 192.168.x first |
 | BUG-002 | 2026-12-09 | Connection dialog splits fingerprint groups across lines ("9D5" / "1"), so it does not match the server screen | frontend | frontend/css/app.css | FIXED | uncommitted (LAN QA) |
 | BUG-001 | 2026-12-09 | `monthly.history` totals still include an item deleted after its month was closed | backend | backend/services/monthly.js, backend/services/itemPurge.js | OPEN | |
+
+### BUG-004: `npm test` / `npm run test:ui` sent real LAN discovery broadcasts onto the office network
+- **Found:** 2026-12-10 by QA (ADR 0005 pairing test pass)        **Status:** FIXED (uncommitted)
+- **Layer / files:** test harness: tests/e2e/ui-smoke.js, which `npm run test:ui` runs and tests/security/offline.test.js ("the real app runs end to end with zero network requests") also runs inside `npm test`. The app code (backend/net/discovery.js `discover()`) behaves as designed.
+- **Screen / action:** UI smoke steps "client mode (simulated): certificate change points to the Connection dialog" and "login: Connection dialog validates…", where the Connection dialog with "Connect to a LAN server" mounts `Pairing.finder()` → `lan.discover`
+- **Steps to reproduce:**
+  1. Before the fix, run `npm run test:ui` (or `npm test`).
+  2. In those two steps `API.call` is the real one again (the stubs are restored at the end of the earlier steps), so the backend runs `discovery.discover()` with the default port 4501 and `broadcastTargets()`.
+- **Expected:** A test never sends UDP beyond 127.0.0.1 and never uses port 4501, as the LAN harnesses (tests/net/harness/offline-app.js, tests/desktop/harness/server-pc-app.js) already ensure.
+- **Actual:** Each run sent 2 discovery queries (400 bytes each) to 255.255.255.255:4501 and to each private interface's directed broadcast address. The "zero network requests" check did not see them because it only watches the Chromium sessions (webRequest), not Node `dgram` in the main process. The queries carry no secrets and grant nothing, and a 1.3.0 server does not answer them, but they reach every PC on the office LAN.
+- **Cause:** ui-smoke.js loads electron/main.js without overriding `discoveryTargets` / `discoveryPort`, unlike the other Electron harnesses.
+- **Fix:** tests/e2e/ui-smoke.js replaces `discovery.discover` with a wrapper that always sends to 127.0.0.1 port 9 (discard; nothing answers), counts the calls (printed as "lan.discover calls (sent to 127.0.0.1 only): 2"), refuses to create a discovery responder, and records any `app.setLoginItemSettings` call as a problem. tests/e2e/lan-instance.js got the same protection (responder bound to 127.0.0.1:0 only; queries to 127.0.0.1 at the server's bound port only).
+- **Test added:** none automated for "no UDP leaves loopback" in the UI smoke. Suggested follow-up (cybersecurity / devops): make tests/security/offline.test.js fail if any Electron harness can reach `discovery.discover` without loopback targets, for example by having `discover()` refuse non-loopback targets when an env flag like `RG_TEST_LOOPBACK_ONLY=1` is set.
 
 ### BUG-003: Network tab lists a virtual adapter's IP (WSL/Hyper-V) first, without the adapter name
 - **Found:** 2026-12-09 by QA (two-instance LAN run)        **Status:** OPEN (low/medium: a wrong address makes the client say "Cannot reach the server")

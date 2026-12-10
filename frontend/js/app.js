@@ -40,8 +40,13 @@
   const SITE_KEY = 'rginventory.adminSite';
 
   /** Error codes that mean the LAN server link (not the action) failed. */
-  const LINK_ERRORS = ['SERVER_UNREACHABLE', 'SERVER_CERT_CHANGED', 'SERVER_INCOMPATIBLE'];
+  const LINK_ERRORS = ['SERVER_UNREACHABLE', 'SERVER_CERT_CHANGED', 'SERVER_INCOMPATIBLE', 'DEVICE_REMOVED'];
   const DEFAULT_LAN_PORT = 4500;
+  /** The last username that signed in on this PC (never the password), to prefill the sign-in form. */
+  const LAST_USER_KEY = 'rg.lastUsername';
+  const lastUsername = () => { try { return localStorage.getItem(LAST_USER_KEY) || ''; } catch (e) { return ''; } };
+  const rememberUsername = (u) => { try { if (u) localStorage.setItem(LAST_USER_KEY, String(u).slice(0, 80)); } catch (e) { /* ignore */ } };
+  const forgetUsername = () => { try { localStorage.removeItem(LAST_USER_KEY); } catch (e) { /* ignore */ } };
   /** An IPv4 or IPv6 address (the backend also requires a private, LAN address). */
   const isIpAddress = (v) => /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(v)
     || (/^\[?[0-9A-Fa-f:.]+(%\w+)?\]?$/.test(v) && v.includes(':'));
@@ -103,6 +108,7 @@
       API.onNetwork((ev) => this.onNetwork(ev));
       this.bindShell();
       await this.loadConnection();
+      if (window.Pairing) Pairing.approvals.sync(); // server PC: approval popups, also on the sign-in screen
       try {
         const st = await API.call('setup.status');
         document.getElementById('boot-loader').remove();
@@ -130,11 +136,25 @@
       } catch (e) {
         this.connection = { mode: 'offline' }; // a build without LAN support behaves as before
       }
+      this.noticeServerMoved();
+    },
+
+    /** A client that found its server at a new address (re-discovery) says so once. */
+    noticeServerMoved() {
+      const cl = this.connection.client;
+      if (!this.isClient() || !cl || !cl.movedFrom || !cl.host) return;
+      const key = `${cl.movedFrom}>${cl.host}`;
+      if (this.movedNoticed === key) return;
+      this.movedNoticed = key;
+      UI.toast(`Server found at its new address ${cl.host}.`, 'info', 6000);
+      if (!document.getElementById('auth-screen').classList.contains('d-none')) this.renderAuthConnection();
+      this.renderConnection();
     },
 
     /** Re-reads the mode after the LAN server was started or stopped, then updates the badge and footer. */
     async refreshConnection() {
       await this.loadConnection();
+      if (window.Pairing) Pairing.approvals.sync();
       this.lanClientCount = null;
       this.renderConnection();
       await this.refreshLanBadge();
@@ -228,15 +248,24 @@
     onNetwork(ev) {
       if (!this.isClient()) return;
       if (ev.type === 'up') { if (this.serverDown) this.hideServerDown(); return; }
-      if (ev.type === 'down') { this.showServerDown(); return; }
+      if (ev.type === 'down') { if (!this.deviceRemoved) this.showServerDown(); return; }
+      if (ev.type === 'removed') { this.showDeviceRemoved(); return; }
       // Let the caller finish first (e.g. boot replacing the screen) so the modal is not closed by it.
       setTimeout(() => this.showServerProblem(ev.type, ev.error), 0);
     },
 
-    showServerDown() {
+    /** The banner at the bottom: either "cannot reach the server" (Retry) or "no longer approved" (Find server). */
+    setBanner(kind, html) {
       const banner = document.getElementById('conn-banner');
-      document.getElementById('conn-banner-text').innerHTML = `Cannot reach the server at <strong>${h(this.serverAddress())}</strong>. Check that the server PC is on and RockGold Inventory is open.`;
+      banner.querySelector(':scope > i').className = `bi bi-${kind === 'removed' ? 'shield-x' : 'wifi-off'}`;
+      document.getElementById('conn-banner-text').innerHTML = html;
+      document.getElementById('conn-retry').hidden = kind === 'removed';
+      document.getElementById('conn-find').hidden = kind !== 'removed';
       banner.hidden = false;
+    },
+
+    showServerDown() {
+      this.setBanner('down', `Cannot reach the server at <strong>${h(this.serverAddress())}</strong>. Check that the server PC is on and RockGold Inventory is open.`);
       if (!this.serverDown) {
         this.serverDown = true;
         this.renderConnection();
@@ -245,13 +274,33 @@
       }
     },
 
+    /** The administrator removed this PC on the server (DEVICE_REMOVED). Retrying cannot help: it must be approved again. */
+    showDeviceRemoved() {
+      this.deviceRemoved = true;
+      clearInterval(this.retryTimer);
+      this.retryTimer = null;
+      this.setBanner('removed', '<strong>This PC is no longer approved by the server.</strong> Find the server and ask its administrator to approve this PC again.');
+      if (!this.serverDown) { this.serverDown = true; this.renderConnection(); }
+    },
+
     hideServerDown() {
+      const wasRemoved = this.deviceRemoved;
       this.serverDown = false;
+      this.deviceRemoved = false;
       clearInterval(this.retryTimer);
       this.retryTimer = null;
       document.getElementById('conn-banner').hidden = true;
+      document.getElementById('conn-find').hidden = true;
+      document.getElementById('conn-retry').hidden = false;
       this.renderConnection();
-      UI.toast('Connected to the server again.', 'success');
+      if (!wasRemoved) UI.toast('Connected to the server again.', 'success');
+      // The client may have found its server at a new address meanwhile (connection.get reports it once).
+      API.call('connection.get').then((c) => {
+        if (!c || c.mode !== 'client' || !this.isClient()) return;
+        this.connection = Object.assign({ mode: 'offline' }, c);
+        this.renderConnection();
+        this.noticeServerMoved();
+      }).catch(() => { /* keep the known connection */ });
     },
 
     /** Any successful call clears the banner (see onNetwork). A manual retry also reloads the page that failed. */
@@ -303,25 +352,70 @@
     },
 
     showSetup() {
-      let step = 1;
+      let step = 0; // 0: main PC or another PC? · 1: canteen name · 2: first administrator · 'find': find the main PC
+      let finder = null;
       const data = { canteenName: '', fullName: '', username: '', password: '', confirmPassword: '' };
-      const render = () => {
+      const stopFinder = () => { if (finder) finder.destroy(); finder = null; };
+      const bar = (on, total) => `<div class="wizard-steps" aria-hidden="true">${Array.from({ length: total }, (x, i) => `<span class="${i < on ? 'on' : ''}"></span>`).join('')}</div>`;
+
+      /** First screen: the main PC keeps the data; another PC uses it over the network. */
+      const renderRole = () => {
+        stopFinder();
         this.showAuth(`
-          <div class="wizard-steps"><span class="on"></span><span class="${step === 2 ? 'on' : ''}"></span></div>
-          <h5 class="fw-bold mb-1">${step === 1 ? 'Welcome! Let\'s set up RockGold Inventory' : 'Create the first administrator'}</h5>
-          <p class="text-muted small mb-3">${step === 1 ? 'This runs once. Everything is stored on this computer and works without internet.'
+          ${bar(1, 3)}
+          <h5 class="fw-bold mb-1" id="setup-role-h">Welcome! Let's set up RockGold Inventory</h5>
+          <p class="text-muted small mb-3">This runs once. Is this the main PC or another PC?</p>
+          <div class="d-grid gap-2" role="group" aria-labelledby="setup-role-h">
+            <button type="button" class="btn choice-btn w-100" id="setup-main">
+              <i class="bi bi-hdd-network" aria-hidden="true"></i>
+              <span><span class="d-block fw-600">Main PC</span>
+              <span class="d-block small text-muted">The data is stored on this computer. Use it on its own, or let other PCs in the office connect to it later.</span></span>
+              <i class="bi bi-chevron-right ms-auto align-self-center text-muted" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="btn choice-btn w-100" id="setup-other">
+              <i class="bi bi-pc-display" aria-hidden="true"></i>
+              <span><span class="d-block fw-600">Another PC</span>
+              <span class="d-block small text-muted">Use the data on the main PC over the office network. No administrator is created on this PC.</span></span>
+              <i class="bi bi-chevron-right ms-auto align-self-center text-muted" aria-hidden="true"></i>
+            </button>
+          </div>`);
+        document.getElementById('setup-main').addEventListener('click', () => { step = 1; render(); });
+        document.getElementById('setup-other').addEventListener('click', () => { step = 'find'; render(); });
+        setTimeout(() => { const b = document.getElementById('setup-main'); if (b) b.focus(); }, 50);
+      };
+
+      /** "Another PC": find the main PC on the network and ask its administrator to approve this PC. */
+      const renderFind = () => {
+        stopFinder();
+        this.showAuth(`
+          ${bar(2, 2)}
+          <h5 class="fw-bold mb-1">Connect to the main PC</h5>
+          <p class="text-muted small mb-3">This PC will use the data on the main PC. Pick it from the list, then an administrator approves this PC there.</p>
+          <div id="setup-find"></div>
+          <div class="mt-3"><button type="button" class="btn btn-light" id="setup-find-back"><i class="bi bi-arrow-left" aria-hidden="true"></i> Back</button></div>`, true);
+        finder = Pairing.finder(document.getElementById('setup-find'), {
+          requirement: () => this.connection.changeRequires,
+          onManual: () => this.openConnectionDialog({ preferLan: true, manual: true }, document.getElementById('fs-manual')),
+          onState: (s) => { const b = document.getElementById('setup-find-back'); if (b) b.disabled = s === 'approved'; }
+        });
+        document.getElementById('setup-find-back').addEventListener('click', () => { step = 0; render(); });
+      };
+
+      const render = () => {
+        if (step === 0) { renderRole(); return; }
+        if (step === 'find') { renderFind(); return; }
+        stopFinder();
+        this.showAuth(`
+          ${bar(step + 1, 3)}
+          <h5 class="fw-bold mb-1">${step === 1 ? 'Set up the main PC' : 'Create the first administrator'}</h5>
+          <p class="text-muted small mb-3">${step === 1 ? 'Everything is stored on this computer and works without internet.'
             : 'The administrator can add staff accounts, close months, restore backups and change settings. There are no default passwords.'}</p>
           <form id="setup-form" novalidate>
             ${step === 1 ? `
-              <label class="form-label req">Canteen name</label>
-              <input class="form-control mb-3" name="canteenName" maxlength="100" required value="${h(data.canteenName)}" placeholder="e.g. RockGold Trading Canteen" autofocus>
-              <button class="btn btn-primary w-100" type="submit">Continue <i class="bi bi-arrow-right"></i></button>
-              <div class="auth-or" aria-hidden="true"><span>or</span></div>
-              <button type="button" class="btn choice-btn w-100" id="setup-client" data-busy-text="Checking…">
-                <i class="bi bi-pc-display" aria-hidden="true"></i>
-                <span><span class="d-block fw-600">This PC will use another PC's data (LAN client)</span>
-                <span class="d-block small text-muted">Connect to the PC that runs the LAN server. No administrator is created on this PC.</span></span>
-              </button>`
+              <label class="form-label req" for="setup-cn">Canteen name</label>
+              <input class="form-control mb-3" id="setup-cn" name="canteenName" maxlength="100" required value="${h(data.canteenName)}" placeholder="e.g. RockGold Trading Canteen" autofocus>
+              <div class="d-flex gap-2"><button class="btn btn-light" type="button" id="setup-back"><i class="bi bi-arrow-left" aria-hidden="true"></i> Back</button>
+              <button class="btn btn-primary flex-grow-1" type="submit">Continue <i class="bi bi-arrow-right" aria-hidden="true"></i></button></div>`
             : `
               <label class="form-label req">Full name</label>
               <input class="form-control mb-2" name="fullName" maxlength="100" required value="${h(data.fullName)}" autofocus>
@@ -338,9 +432,7 @@
           </form>`);
         const form = document.getElementById('setup-form');
         const back = document.getElementById('setup-back');
-        if (back) back.onclick = () => { Object.assign(data, UI.formData(form)); step = 1; render(); };
-        const client = document.getElementById('setup-client');
-        if (client) client.addEventListener('click', (e) => this.openConnectionDialog({ preferLan: true }, e.currentTarget));
+        if (back) back.onclick = () => { Object.assign(data, UI.formData(form)); step -= 1; render(); };
         form.addEventListener('submit', async (e) => {
           e.preventDefault();
           if (!UI.requireFields(form)) return;
@@ -351,6 +443,7 @@
           await UI.busy(form.querySelector('[type=submit]'), async () => {
             try {
               const res = await API.call('setup.complete', data);
+              rememberUsername((res.user && res.user.username) || data.username);
               await this.enter(res.user);
               UI.toast('Setup complete. Welcome to RockGold Inventory!');
             } catch (ex) { err.textContent = ex.message; err.classList.remove('d-none'); }
@@ -367,22 +460,45 @@
         <h5 class="fw-bold mb-3">Sign in</h5>
         ${message ? `<div class="alert alert-warning py-2 small"><i class="bi bi-lock me-1"></i>${h(message)}</div>` : ''}
         <form id="login-form" novalidate>
-          <label class="form-label">Username</label>
-          <input class="form-control mb-3" name="username" autocomplete="username" required autofocus>
-          <label class="form-label">Password</label>
-          <div class="input-group mb-3">
-            <input type="password" class="form-control" name="password" autocomplete="current-password" required>
-            <button class="btn btn-outline-secondary" type="button" id="pw-toggle" aria-label="Show password"><i class="bi bi-eye"></i></button>
+          <div class="d-flex align-items-baseline gap-2">
+            <label class="form-label" for="login-user">Username</label>
+            <button type="button" class="btn btn-link btn-sm p-0 ms-auto login-notyou" id="login-notyou" hidden>Not you?</button>
           </div>
-          <div class="alert alert-danger py-2 small d-none" id="login-err"></div>
+          <input class="form-control mb-3" id="login-user" name="username" autocomplete="username" spellcheck="false" required>
+          <label class="form-label" for="login-pw">Password</label>
+          <div class="input-group mb-3">
+            <input type="password" class="form-control" id="login-pw" name="password" autocomplete="current-password" required>
+            <button class="btn btn-outline-secondary" type="button" id="pw-toggle" aria-label="Show password" aria-pressed="false" aria-controls="login-pw"><i class="bi bi-eye" aria-hidden="true"></i></button>
+          </div>
+          <div class="alert alert-danger py-2 small d-none" id="login-err" role="alert"></div>
           <button class="btn btn-primary w-100" type="submit">Sign in</button>
         </form>
         <div class="small text-muted mt-3">Forgot your password? Ask an administrator to reset it in Settings → Users.</div>`);
       const form = document.getElementById('login-form');
-      setTimeout(() => form.querySelector('[name=username]').focus(), 50);
-      document.getElementById('pw-toggle').onclick = () => {
-        const f = form.querySelector('[name=password]');
-        f.type = f.type === 'password' ? 'text' : 'password';
+      const userField = form.querySelector('[name=username]');
+      const pwField = form.querySelector('[name=password]');
+      const notYou = document.getElementById('login-notyou');
+      // Prefill the last username used on this PC (never a password) and start in the password field.
+      const remembered = lastUsername();
+      if (remembered) {
+        userField.value = remembered;
+        notYou.hidden = false;
+        notYou.setAttribute('aria-label', `Not ${remembered}? Sign in with another username`);
+      }
+      setTimeout(() => (remembered ? pwField : userField).focus(), 50);
+      notYou.addEventListener('click', () => {
+        forgetUsername();
+        userField.value = '';
+        pwField.value = '';
+        notYou.hidden = true;
+        userField.focus();
+      });
+      document.getElementById('pw-toggle').onclick = (e) => {
+        const show = pwField.type === 'password';
+        pwField.type = show ? 'text' : 'password';
+        e.currentTarget.setAttribute('aria-pressed', show ? 'true' : 'false');
+        e.currentTarget.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+        e.currentTarget.innerHTML = `<i class="bi bi-eye${show ? '-slash' : ''}" aria-hidden="true"></i>`;
       };
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -390,7 +506,9 @@
         if (!UI.requireFields(form)) return;
         await UI.busy(form.querySelector('[type=submit]'), async () => {
           try {
-            const res = await API.call('auth.login', UI.formData(form));
+            const creds = UI.formData(form);
+            const res = await API.call('auth.login', creds);
+            rememberUsername((res.user && res.user.username) || creds.username.trim());
             await this.enter(res.user);
           } catch (ex) {
             err.textContent = ex.message; err.classList.remove('d-none');
@@ -580,6 +698,7 @@
         if (e.target.closest('#conn-badge-btn')) this.go('settings', { tab: 'network' });
       });
       document.getElementById('conn-retry').addEventListener('click', () => this.retryServer(true));
+      document.getElementById('conn-find').addEventListener('click', (e) => this.openConnectionDialog({ preferLan: true }, e.currentTarget));
       setInterval(() => this.refreshLanBadge(), 30000);
       document.getElementById('menu-password').onclick = () => this.changePassword();
       document.getElementById('menu-lock').onclick = () => this.lock('Locked. Sign in to continue.');
@@ -645,7 +764,11 @@
       this.connectionDialog(opts);
     },
 
-    connectionDialog({ preferLan = false } = {}) {
+    /**
+     * preferLan: preselect "Connect to a LAN server". manual: open the address + pairing-code form instead of the
+     * list of servers found on the network (the default since ADR 0005).
+     */
+    connectionDialog({ preferLan = false, manual: startManual = false } = {}) {
       const c = this.connection;
       if (c.mode === 'server') {
         UI.modal({
@@ -660,7 +783,7 @@
       const m = UI.modal({
         title: '<i class="bi bi-plug me-2"></i>Connection',
         body: `<form id="cn-form" novalidate>
-          <fieldset class="mb-3">
+          <fieldset class="mb-3" id="cn-mode">
             <legend class="form-label">Where should this PC get its data?</legend>
             <div class="conn-choice">
               <input class="form-check-input" type="radio" name="mode" id="cn-off" value="offline" ${startLan ? '' : 'checked'}>
@@ -671,8 +794,13 @@
               <label for="cn-lan"><span class="d-block fw-600">Connect to a LAN server</span><span class="d-block small text-muted">Use the data on another PC in this office that runs the RockGold Inventory LAN server.</span></label>
             </div>
           </fieldset>
+          <div id="cn-find" hidden></div>
           <fieldset id="cn-fields">
-            <legend class="visually-hidden">LAN server details</legend>
+            <legend class="visually-hidden">LAN server address and pairing code</legend>
+            <div class="d-flex align-items-center gap-2 mb-2 flex-wrap">
+              <span class="fw-600 small flex-grow-1">Enter the server's address</span>
+              <button type="button" class="btn btn-link btn-sm p-0" id="cn-search-net"><i class="bi bi-search me-1" aria-hidden="true"></i>Search the network instead</button>
+            </div>
             <div class="row g-2">
               <div class="col-8"><label class="form-label req" for="cn-host">Server IP address</label>
                 <input class="form-control" id="cn-host" maxlength="64" required placeholder="e.g. 192.168.1.10" autocomplete="off" spellcheck="false" value="${h(cl.host || '')}">
@@ -707,7 +835,7 @@
         footer: '<button class="btn btn-light" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" id="cn-save" data-busy-text="Switching…" disabled>Save and reload</button>',
         // Focus the chosen option, or the first empty server field when connecting to a LAN server.
         onShow: (node) => {
-          const target = startLan ? [...node.querySelectorAll('#cn-host, #cn-port, #cn-code')].find((f) => !f.value) : node.querySelector('[name=mode]:checked');
+          const target = startLan && manual ? [...node.querySelectorAll('#cn-host, #cn-port, #cn-code')].find((f) => !f.value) : node.querySelector('[name=mode]:checked');
           if (target) target.focus();
         }
       });
@@ -723,14 +851,17 @@
       const adminUser = $('#cn-admin-user');
       const adminPw = $('#cn-admin-pw');
       const saveErr = $('#cn-save-err');
+      const findBox = $('#cn-find');
       let tested = null; // { fingerprint } of the last successful, compatible test of the current host and port
       let switching = false;
       let requirement = 'none';
+      let manual = startManual || !window.Pairing; // false: list the servers found on the network
+      let finder = null;
+      let pairing = false; // a pairing request is being sent or waits for approval
 
       /** Once a PC is set up, switching needs an administrator (the backend checks it): of this PC, or of the server a client uses. */
       const setRequirement = (req) => {
         requirement = req === 'localAdmin' || req === 'serverAdmin' ? req : 'none';
-        adminBox.hidden = requirement === 'none';
         $('#cn-admin-kind').textContent = requirement === 'serverAdmin' ? 'Admin account on the server' : 'Admin account on this PC';
         $('#cn-admin-help').textContent = requirement === 'serverAdmin'
           ? 'This PC uses the server\'s data, so an administrator of the server must approve the change.'
@@ -770,9 +901,32 @@
 
       const update = () => {
         const lan = mode() === 'client';
-        fields.hidden = !lan;
-        fields.disabled = !lan || switching;
+        const finding = lan && !manual;
+        fields.hidden = !lan || finding;
+        fields.disabled = !lan || finding || switching;
+        findBox.hidden = !finding;
+        // The list asks for the administrator itself when a server is picked.
+        adminBox.hidden = requirement === 'none' || finding;
         adminBox.disabled = switching;
+        save.hidden = finding;
+        $('#cn-mode').disabled = switching || pairing;
+        if (finding && !finder) {
+          finder = Pairing.finder(findBox, {
+            requirement: () => requirement,
+            onManual: () => {
+              manual = true;
+              update();
+              const f = [host, port, code].find((x) => !x.value) || code;
+              f.focus();
+            },
+            onState: (s) => { pairing = ['sending', 'waiting', 'approved'].includes(s); $('#cn-mode').disabled = switching || pairing; }
+          });
+        } else if (!finding && finder) {
+          finder.destroy();
+          finder = null;
+          pairing = false;
+          findBox.replaceChildren();
+        }
         if (lan) {
           save.disabled = switching || !tested;
           save.textContent = 'Save and reload';
@@ -822,7 +976,7 @@
 
       const ADMIN_ERRORS = ['FORBIDDEN', 'AUTH_FAILED', 'ACCOUNT_LOCKED', 'ACCOUNT_INACTIVE'];
       const doSave = () => {
-        if (save.disabled) return;
+        if (save.disabled || save.hidden) return;
         UI.busy(save, async () => {
           saveErr.innerHTML = '';
           const lan = mode() === 'client';
@@ -850,7 +1004,22 @@
         }).then(update); // UI.busy re-enables the button; update() applies the real state
       };
       save.addEventListener('click', doSave);
-      form.addEventListener('submit', (e) => { e.preventDefault(); if (mode() === 'client' && !tested) $('#cn-test').click(); else doSave(); });
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (mode() === 'client' && !manual) return; // the server list has its own buttons
+        if (mode() === 'client' && !tested) $('#cn-test').click(); else doSave();
+      });
+      $('#cn-search-net').addEventListener('click', () => {
+        if (!window.Pairing) return;
+        manual = false;
+        saveErr.innerHTML = '';
+        update();
+        const t = findBox.querySelector('#fs-title');
+        if (t) t.focus();
+      });
+      if (!window.Pairing) $('#cn-search-net').hidden = true;
+      // Closing the dialog withdraws a request that still waits for approval.
+      m.el.addEventListener('hidden.bs.modal', () => { if (finder) finder.destroy(); finder = null; });
       update();
     }
   };

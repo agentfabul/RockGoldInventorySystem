@@ -11,10 +11,12 @@
  * nothing secret, reads /rg/hello and reports the fingerprint for the user to check.
  *
  * call() never throws; it resolves to a router-shaped response { ok, data | error }.
+ * An approved device (ADR 0005) authenticates with X-RG-Device; it is sent only after the pin check, like everything else.
  */
 const tls = require('tls');
 const http = require('http');
 const { pairingProof, canonicalFingerprint } = require('./identity');
+const { deviceHeader } = require('./devices');
 const P = require('./protocol');
 
 function hostPort(host, port) {
@@ -58,11 +60,12 @@ function request({ host, port, pin, allowUnpinned = false, method, path, headers
     }
     let done = false;
     let socket = null;
+    let sent = false; // true once the request may have reached the server (after the pin check)
     const finish = (err, val) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      if (err) { if (socket) socket.destroy(); reject(err); } else resolve(val);
+      if (err) { err.sent = sent; if (socket) socket.destroy(); reject(err); } else resolve(val);
     };
     const timer = setTimeout(() => finish(Object.assign(new Error('timeout'), { rg: unreachable(host, port, true) })), timeoutMs);
     try {
@@ -80,6 +83,7 @@ function request({ host, port, pin, allowUnpinned = false, method, path, headers
         finish(Object.assign(new Error('certificate mismatch'), { rg: certChanged(host, port), fingerprint: fp }));
         return;
       }
+      sent = true;
       const h = Object.assign({}, headers, payload ? { 'Content-Type': 'application/json', 'Content-Length': payload.length } : {});
       // No `agent` option: with agent:false Node makes a fresh Agent that ignores createConnection and opens plain TCP.
       const req = http.request({ method, path, host, port, headers: h, createConnection: () => socket }, (res) => {
@@ -122,30 +126,53 @@ async function probe(host, port, { timeoutMs = P.CALL_TIMEOUT_MS } = {}) {
 }
 
 /**
- * @param cfg { host, port, fingerprint, pairingCode }   the saved client settings
- * @param ver { appVersion, schemaVersion }               this PC's versions
+ * @param cfg { host, port, fingerprint, deviceId?, deviceKey?, pairingCode? }   the saved client settings.
+ *            An approved device (ADR 0005) sends X-RG-Device; otherwise the 1.3.0 pairing proof is sent.
+ * @param ver { appVersion, schemaVersion }   this PC's versions
  */
 function createLanClient(cfg, ver) {
-  const proof = pairingProof(cfg.pairingCode, cfg.fingerprint);
+  const credential = cfg.deviceId && cfg.deviceKey
+    ? { [P.HEADER_DEVICE]: deviceHeader(cfg.deviceId, cfg.deviceKey) }
+    : { [P.HEADER_PAIRING]: pairingProof(cfg.pairingCode, cfg.fingerprint) };
 
-  /** Sends one action. Never throws. */
-  async function call(action, payload, token, { timeoutMs } = {}) {
+  /**
+   * Sends one action. Never throws. Resolves { res, sent }: `sent` is false only when the request certainly
+   * never reached the server (no TLS connection to the pinned certificate), so it is safe to send it elsewhere.
+   */
+  async function callDetailed(action, payload, token, { timeoutMs } = {}) {
     try {
       const r = await request({
         host: cfg.host, port: cfg.port, pin: cfg.fingerprint, method: 'POST', path: P.PATH_CALL,
-        headers: { [P.HEADER_PAIRING]: proof, [P.HEADER_VERSION]: String(ver.appVersion), [P.HEADER_SCHEMA]: String(ver.schemaVersion), [P.HEADER_ACTION]: action },
+        headers: Object.assign({}, credential, { [P.HEADER_VERSION]: String(ver.appVersion), [P.HEADER_SCHEMA]: String(ver.schemaVersion), [P.HEADER_ACTION]: action }),
         body: { action, payload: payload || {}, token: token || null },
         maxBodyBytes: P.bodyLimitFor(action),
         timeoutMs: timeoutMs || P.timeoutFor(action)
       });
-      if (isResponse(r.body)) return r.body;
-      return { ok: false, error: { code: 'SERVER_UNREACHABLE', message: `The server at ${hostPort(cfg.host, cfg.port)} sent an unexpected answer (HTTP ${r.status}).` } };
+      if (isResponse(r.body)) return { res: r.body, sent: true };
+      return { res: { ok: false, error: { code: 'SERVER_UNREACHABLE', message: `The server at ${hostPort(cfg.host, cfg.port)} sent an unexpected answer (HTTP ${r.status}).` } }, sent: true };
     } catch (e) {
-      return { ok: false, error: e.rg || unreachable(cfg.host, cfg.port) };
+      return { res: { ok: false, error: e.rg || unreachable(cfg.host, cfg.port) }, sent: e.sent !== false };
     }
   }
 
-  return { call, host: cfg.host, port: cfg.port, fingerprint: cfg.fingerprint };
+  /** Sends one action. Never throws; resolves to a router-shaped response. */
+  async function call(action, payload, token, opts) {
+    return (await callDetailed(action, payload, token, opts)).res;
+  }
+
+  return { call, callDetailed, host: cfg.host, port: cfg.port, fingerprint: cfg.fingerprint, paired: cfg.deviceId && cfg.deviceKey ? 'device' : 'code' };
 }
 
-module.exports = { createLanClient, probe, request, hostPort };
+/**
+ * One pairing request (POST /rg/pair/*) pinned to `pin`. Resolves the parsed { ok, data | error } answer, or
+ * rejects with err.rg for transport problems (unreachable, certificate mismatch, not a server).
+ */
+async function pairPost(host, port, pin, path, body, { timeoutMs = P.CALL_TIMEOUT_MS } = {}) {
+  const r = await request({ host, port, pin, method: 'POST', path, body, maxBodyBytes: P.MAX_PAIR_BODY_BYTES, timeoutMs });
+  if (isResponse(r.body)) return r.body;
+  throw Object.assign(new Error('unexpected answer'), {
+    rg: { code: 'SERVER_UNREACHABLE', message: `The server at ${hostPort(host, port)} sent an unexpected answer (HTTP ${r.status}). Check that it runs the same version of RockGold Inventory.` }
+  });
+}
+
+module.exports = { createLanClient, probe, request, pairPost, hostPort };

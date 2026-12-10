@@ -269,7 +269,7 @@
         <div class="d-flex gap-2 flex-wrap mt-2"><button type="submit" class="btn btn-primary" data-busy-text="Starting…"><i class="bi bi-play-fill me-1"></i>Start LAN server</button>
           ${st.mode === 'server' ? '<button type="button" class="btn btn-outline-secondary" id="net-offline" data-busy-text="Switching…"><i class="bi bi-wifi-off me-1" aria-hidden="true"></i>Switch this PC back to Offline</button>' : ''}</div>
       </form>
-      <p class="small-muted mt-3 mb-0"><i class="bi bi-shield-lock me-1" aria-hidden="true"></i>Connections are encrypted and only accepted from this office network, from PCs that know the pairing code. If Windows Firewall asks, allow RockGold Inventory on private networks.</p>
+      <p class="small-muted mt-3 mb-0"><i class="bi bi-shield-lock me-1" aria-hidden="true"></i>Connections are encrypted and only accepted from this office network, from PCs an administrator approved on this PC or that know the pairing code. If Windows Firewall asks, allow RockGold Inventory on private networks.</p>
     </div></div>`;
 
     const runningHtml = () => {
@@ -278,7 +278,7 @@
       return `<div class="row g-3">
         <div class="col-xl-7"><div class="panel"><div class="panel-h"><h3><i class="bi bi-broadcast me-2" aria-hidden="true"></i>LAN server</h3><span class="sbadge s-instock">RUNNING</span></div>
           <div class="panel-b">
-            <p class="small mb-3">On each client PC, click <strong>Connection</strong> on the sign-in screen, choose <strong>Connect to a LAN server</strong> and enter these details.</p>
+            <p class="small mb-3">On each client PC, choose <strong>Another PC</strong> when setting it up, or click <strong>Change</strong> under the sign-in form. It finds this PC on the network; an administrator then approves it in the popup on this PC. If it is not found, enter these details on the client PC instead.</p>
             <div class="net-grid">
               <div><div class="form-label">IP address${addrs.length === 1 ? '' : 'es'} of this PC</div>
                 ${addrs.length ? addrs.map((ip) => `<div class="net-copy"><span class="net-big">${h(ip)}</span>${copyBtn(ip, `IP address ${ip}`)}</div>`).join('')
@@ -299,7 +299,7 @@
           <div class="form-foot"><button type="button" class="btn btn-outline-secondary" id="net-newcode" data-busy-text="Creating…"><i class="bi bi-key me-1" aria-hidden="true"></i>New pairing code</button>
             <button type="button" class="btn btn-outline-danger" id="net-stop" data-busy-text="Stopping…"><i class="bi bi-stop-circle me-1" aria-hidden="true"></i>Stop LAN server</button></div>
         </div></div>
-        <div class="col-xl-5"><div class="panel"><div class="panel-h"><h3 id="net-clients-h">${clientsTitle()}</h3><span class="small-muted" id="net-updated"></span></div><div class="panel-b p0" id="net-clients"></div></div></div>
+        <div class="col-xl-5" id="net-side"><div class="panel"><div class="panel-h"><h3 id="net-clients-h">${clientsTitle()}</h3><span class="small-muted" id="net-updated"></span></div><div class="panel-b p0" id="net-clients"></div></div></div>
       </div>`;
     };
 
@@ -308,11 +308,78 @@
       if (u) u.textContent = `Updated ${new Date().toLocaleTimeString()} · refreshes every 10 s`;
     };
 
+    /* ---- server PC (ADR 0005): approved PCs and this PC's server options ---- */
+    let devTable = null;
+    const isServerPc = () => !!st && (st.mode === 'server' || st.running);
+    const when = (v) => { const t = stamp(v); return t === null ? h(v || '—') : h(new Date(t).toLocaleString()); };
+    const OPTS_PANEL = `<div class="panel mt-3"><div class="panel-h"><h3><i class="bi bi-pc me-2" aria-hidden="true"></i>This PC as server</h3></div>
+      <div class="panel-b" id="net-opts">${UI.loading()}</div></div>`;
+    const DEV_PANEL = `<div class="panel mt-3"><div class="panel-h"><div><h3 id="net-dev-h" tabindex="-1"><i class="bi bi-pc-display me-2" aria-hidden="true"></i>Approved PCs</h3>
+      <div class="small-muted">PCs an administrator approved in the popup on this PC. PCs paired with the pairing code are not listed.</div></div><span class="small-muted" id="net-dev-count"></span></div>
+      <div class="panel-b p0" id="net-devices">${UI.loading()}</div></div>`;
+
+    const optsHtml = (o) => {
+      const canStart = o.canStartWithWindows !== false;
+      return `<div class="alert alert-light border small py-2"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>Closing the window keeps the server running in the tray, so client PCs can keep working.</div>
+        <div class="form-check form-switch net-opt"><input class="form-check-input" type="checkbox" role="switch" id="net-sww" ${o.startWithWindows ? 'checked' : ''} ${canStart ? '' : 'disabled'} aria-describedby="net-sww-help">
+          <label class="form-check-label" for="net-sww">Start with Windows</label>
+          <div class="form-text mt-0" id="net-sww-help">${canStart ? 'Opens RockGold Inventory in the tray when you sign in to Windows, so client PCs can connect again after a restart.'
+            : `<i class="bi bi-info-circle me-1" aria-hidden="true"></i>Not available: ${h(o.reason || 'this copy of RockGold Inventory cannot start with Windows.')}`}</div></div>
+        <div class="form-check form-switch net-opt"><input class="form-check-input" type="checkbox" role="switch" id="net-awake" ${o.stayAwake ? 'checked' : ''} aria-describedby="net-awake-help">
+          <label class="form-check-label" for="net-awake">Keep this PC awake while serving</label>
+          <div class="form-text mt-0" id="net-awake-help">Windows does not go to sleep while the LAN server runs, so client PCs are not cut off. The screen can still turn off.</div></div>`;
+    };
+
+    /** Hides a panel when this build has no such action or the PC is not the server. */
+    const dropPanel = (box, e) => {
+      if (e.code === 'UNKNOWN_ACTION' || e.code === 'NOT_SERVER') { const p = box.closest('.panel'); if (p) p.remove(); return; }
+      box.innerHTML = `<div class="p-3"><div class="alert alert-danger small py-2 mb-0"><i class="bi bi-x-octagon me-1" aria-hidden="true"></i>${h(e.message)}</div></div>`;
+    };
+
+    const loadOptions = async () => {
+      const box = root.querySelector('#net-opts');
+      if (!box) return;
+      let o;
+      try { o = await API.call('lan.serverOptions'); } catch (e) { if (root.contains(box)) dropPanel(box, e); return; }
+      if (root.contains(box)) box.innerHTML = optsHtml(o || {});
+    };
+
+    const loadDevices = async () => {
+      const box = root.querySelector('#net-devices');
+      if (!box) return;
+      let list;
+      try { list = await API.call('lan.devices'); } catch (e) { if (root.contains(box)) { devTable = null; dropPanel(box, e); } return; }
+      if (!root.contains(box)) return;
+      list = Array.isArray(list) ? list : [];
+      root.querySelector('#net-dev-count').textContent = `${list.length} PC${list.length === 1 ? '' : 's'}`;
+      if (devTable) { devTable.setRows(list); return; }
+      devTable = UI.dataTable(box, [
+        { key: 'pcName', label: 'PC name', render: (r) => `<span class="fw-600">"${h(r.pcName)}"</span>` },
+        { key: 'lastIp', label: 'Last IP address', render: (r) => `<span class="mono">${h(r.lastIp || '—')}</span>` },
+        { key: 'approvedAt', label: 'Approved', value: (r) => stamp(r.approvedAt), render: (r) => `${when(r.approvedAt)}${r.approvedBy ? `<div class="small text-muted">by ${h(r.approvedBy)}</div>` : ''}` },
+        { key: 'lastSeen', label: 'Last seen', value: (r) => stamp(r.lastSeen), render: (r) => (r.lastSeen ? lastSeen(r.lastSeen) : '<span class="text-muted">Never</span>') },
+        { key: 'online', label: 'Status', value: (r) => (r.online ? 0 : 1), render: (r) => (r.online ? '<span class="sbadge s-instock">ONLINE</span>' : '<span class="sbadge s-inactive">OFFLINE</span>') },
+        { key: 'a', label: '', sortable: false, cls: 'text-end', render: (r) => `<button type="button" class="btn btn-sm btn-outline-danger" data-remove-device="${h(r.deviceId)}" aria-label="Remove ${h(r.pcName)}"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>Remove</button>` }
+      ], { rows: list, pageSize: 10, initialSort: 'pcName', empty: UI.emptyState('pc-display', 'No approved PCs yet', 'When another PC asks to connect, a popup on this PC lets an administrator approve it.') });
+    };
+    const onDevicesChanged = () => { if (root.isConnected) loadDevices(); };
+
     const render = () => {
       table = null;
+      devTable = null;
       showCode = false;
       root.style.maxWidth = st.running ? '1180px' : '880px';
       root.innerHTML = NET_INTRO + (st.running ? runningHtml() : stoppedHtml());
+      if (isServerPc()) {
+        (root.querySelector('#net-side') || root).insertAdjacentHTML('beforeend', OPTS_PANEL);
+        root.insertAdjacentHTML('beforeend', DEV_PANEL);
+        loadOptions();
+        loadDevices();
+      } else if (st.mode === 'offline') {
+        // Offline (e.g. after Stop LAN server): keep the options reachable so Start with Windows can be turned off.
+        (root.querySelector('#net-side') || root).insertAdjacentHTML('beforeend', OPTS_PANEL);
+        loadOptions();
+      }
       if (!st.running) return;
       table = UI.dataTable(root.querySelector('#net-clients'), [
         { key: 'ip', label: 'IP address', render: (r) => `<span class="mono">${h(r.ip)}</span>` },
@@ -345,6 +412,7 @@
       st = n;
       App.setLanStatus(n);
       if (changed) { render(); return; }
+      if (devTable) loadDevices(); // online badges and last seen
       if (!n.running || !table) return;
       table.setRows(n.clients || []);
       root.querySelector('#net-clients-h').textContent = clientsTitle();
@@ -375,6 +443,22 @@
     });
 
     root.addEventListener('change', async (e) => {
+      if (e.target.id === 'net-sww' || e.target.id === 'net-awake') {
+        const sw = e.target;
+        const key = sw.id === 'net-sww' ? 'startWithWindows' : 'stayAwake';
+        const on = sw.checked;
+        sw.disabled = true;
+        try {
+          const o = await API.call('lan.setServerOptions', { [key]: on });
+          const box = root.querySelector('#net-opts');
+          if (box) { box.innerHTML = optsHtml(o || {}); const again = box.querySelector(`#${sw.id}`); if (again && !again.disabled) again.focus(); }
+          UI.toast({
+            startWithWindows: on ? 'RockGold Inventory will start in the tray when you sign in to Windows.' : 'RockGold Inventory will no longer start with Windows.',
+            stayAwake: on ? 'This PC will stay awake while the LAN server runs.' : 'This PC may now go to sleep while serving. Client PCs are cut off while it sleeps.'
+          }[key]);
+        } catch (ex) { sw.checked = !on; sw.disabled = false; UI.error(ex); }
+        return;
+      }
       if (e.target.id !== 'net-auto-run') return;
       const sw = e.target;
       sw.disabled = true;
@@ -390,6 +474,27 @@
     });
 
     root.addEventListener('click', async (e) => {
+      const rm = e.target.closest('[data-remove-device]');
+      if (rm) {
+        const d = (devTable ? devTable.rows() : []).find((x) => String(x.deviceId) === rm.dataset.removeDevice);
+        if (!d) return;
+        const ok = await UI.confirm({
+          title: 'Remove this PC?', okText: 'Remove PC', okClass: 'btn-danger',
+          body: `<p>Remove <strong>"${h(d.pcName)}"</strong>${d.lastIp ? ` (<span class="mono">${h(d.lastIp)}</span>)` : ''} from the approved PCs?</p>
+            <p class="small text-muted mb-0">It is disconnected at once and anyone signed in on it is signed out. To use this server again, it must ask to connect and be approved again.</p>`
+        });
+        if (!ok) return;
+        await UI.busy(rm, async () => {
+          try {
+            await API.call('lan.removeDevice', { deviceId: d.deviceId });
+            UI.toast(`"${d.pcName}" was removed. It must be approved again to connect.`);
+            await loadDevices();
+            const hd = root.querySelector('#net-dev-h');
+            if (hd) hd.focus(); // the row and its button are gone
+          } catch (ex) { UI.error(ex); }
+        });
+        return;
+      }
       const copy = e.target.closest('[data-copy]');
       if (copy) {
         const done = await UI.copyText(copy.dataset.copy);
@@ -473,7 +578,8 @@
 
     if (!(await load())) return null;
     const timer = setInterval(() => { if (root.isConnected) poll(); else clearInterval(timer); }, NET_POLL_MS);
-    return () => { clearInterval(timer); hideCode(); };
+    document.addEventListener('rg:lan-devices-changed', onDevicesChanged); // a PC was approved in the popup
+    return () => { clearInterval(timer); document.removeEventListener('rg:lan-devices-changed', onDevicesChanged); hideCode(); };
   }
 
   /* ------------------------------------------------------------ import */

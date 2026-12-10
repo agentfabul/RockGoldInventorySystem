@@ -5,8 +5,10 @@
  *
  *   { mode: "offline" | "server" | "client",
  *     server: { port, autoStart },
- *     client: { host, port, fingerprint, pairingCode, serverName } }
+ *     client: { host, port, fingerprint, serverName, pairingCode, deviceId, deviceKey } }
  *
+ * A client is paired either as an approved device (deviceId + deviceKey, ADR 0005) or with the 1.3.0
+ * pairing code. The file is written with mode 0600 (it holds the client's credential).
  * A missing or damaged file means Offline (the default, same as before LAN mode).
  */
 const fs = require('fs');
@@ -14,6 +16,7 @@ const path = require('path');
 const net = require('net');
 const { isPrivateAddress } = require('./ipFilter');
 const { canonicalFingerprint } = require('./identity');
+const { validDeviceId, validDeviceKey } = require('./devices');
 
 const DEFAULT_PORT = 4500;
 const MODES = ['offline', 'server', 'client'];
@@ -42,12 +45,22 @@ function cleanClient(c) {
   const host = validHost(c.host);
   const port = validPort(c.port);
   if (!host || !port) return null;
+  const device = validDeviceId(c.deviceId) && validDeviceKey(c.deviceKey);
   return {
     host, port,
     fingerprint: canonicalFingerprint(c.fingerprint) || '', // strict format; anything else = not paired
     pairingCode: typeof c.pairingCode === 'string' ? c.pairingCode.slice(0, 64) : '',
-    serverName: typeof c.serverName === 'string' ? c.serverName.slice(0, 100) : ''
+    serverName: typeof c.serverName === 'string' ? c.serverName.slice(0, 100) : '',
+    deviceId: device ? c.deviceId : '',
+    deviceKey: device ? c.deviceKey : ''
   };
+}
+
+/** How the saved client is paired: 'device' (approved on the server), 'code' (1.3.0 pairing code) or null. */
+function pairedBy(c) {
+  if (!c || !c.fingerprint) return null;
+  if (c.deviceId && c.deviceKey) return 'device';
+  return c.pairingCode ? 'code' : null;
 }
 
 /** Reads network.json. Never throws: anything invalid falls back to Offline. */
@@ -63,7 +76,7 @@ function load(userData) {
   out.client = cleanClient(j.client);
   out.mode = MODES.includes(j.mode) ? j.mode : 'offline';
   // Client mode needs a complete, pinned server entry; otherwise start Offline.
-  if (out.mode === 'client' && !(out.client && out.client.fingerprint && out.client.pairingCode)) out.mode = 'offline';
+  if (out.mode === 'client' && !pairedBy(out.client)) out.mode = 'offline';
   return out;
 }
 
@@ -81,4 +94,4 @@ function save(userData, cfg) {
   return data;
 }
 
-module.exports = { load, save, file, defaults, validPort, validHost, DEFAULT_PORT };
+module.exports = { load, save, file, defaults, validPort, validHost, pairedBy, DEFAULT_PORT };

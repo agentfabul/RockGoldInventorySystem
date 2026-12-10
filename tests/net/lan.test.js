@@ -25,6 +25,8 @@ const P = require('../../backend/net/protocol');
 
 const VER = { appVersion: '1.3.0', schemaVersion: connection.latestVersion() };
 const HOST = '127.0.0.1';
+// Never touch UDP 4501 or the real network: servers answer discovery on a random loopback port, clients only ask 127.0.0.1.
+const NO_UDP = { discoveryPort: 0, discoveryTargets: [HOST] };
 
 const LOCAL_PW = 'Local-pass-123';
 /** A database for a "client" PC that was used Offline before: one local administrator and one staff account. */
@@ -77,7 +79,7 @@ describe('LAN mode: server and client in one process', () => {
     const r = router.createRouter();
     const calls = { open: 0, close: 0, reload: 0 };
     const mode = createNetMode({
-      userData: dir, appVersion: ver.appVersion, schemaVersion: ver.schemaVersion, router: r, reloadDelayMs: 0,
+      userData: dir, appVersion: ver.appVersion, schemaVersion: ver.schemaVersion, router: r, reloadDelayMs: 0, ...NO_UDP,
       hooks: { openDatabase: () => { calls.open++; }, closeDatabase: () => { calls.close++; }, reloadWindow: () => { calls.reload++; } }
     });
     mode.init();
@@ -105,7 +107,7 @@ describe('LAN mode: server and client in one process', () => {
   before(async () => {
     env = await createEnv();
     serverDir = tempDir();
-    serverMode = createNetMode({ userData: serverDir, dbPath: env.dbPath, appVersion: VER.appVersion, schemaVersion: VER.schemaVersion, router, listenHost: HOST, serverName: 'Office PC' });
+    serverMode = createNetMode({ userData: serverDir, dbPath: env.dbPath, appVersion: VER.appVersion, schemaVersion: VER.schemaVersion, router, listenHost: HOST, serverName: 'Office PC', ...NO_UDP });
     serverMode.init();
     registerNetActions(router, serverMode);
     port = await freePort();
@@ -195,7 +197,7 @@ describe('LAN mode: server and client in one process', () => {
     assert.equal(info.mode, 'client');
     assert.ok(!JSON.stringify(info).includes(status.pairingCode));
     // A restart reads network.json and comes back in client mode.
-    const again = createNetMode({ userData: pc.dir, appVersion: VER.appVersion, schemaVersion: VER.schemaVersion, router: router.createRouter() });
+    const again = createNetMode({ userData: pc.dir, appVersion: VER.appVersion, schemaVersion: VER.schemaVersion, router: router.createRouter(), ...NO_UDP });
     assert.equal(again.init(), 'client');
   });
 
@@ -359,7 +361,7 @@ describe('LAN mode: server and client in one process', () => {
     const dir = tempDir();
     const p2 = await freePort();
     fs.writeFileSync(path.join(dir, 'network.json'), JSON.stringify({ mode: 'server', server: { port: p2, autoStart: true } }));
-    const m = createNetMode({ userData: dir, appVersion: VER.appVersion, schemaVersion: VER.schemaVersion, router: router.createRouter(), listenHost: HOST });
+    const m = createNetMode({ userData: dir, appVersion: VER.appVersion, schemaVersion: VER.schemaVersion, router: router.createRouter(), listenHost: HOST, ...NO_UDP });
     assert.equal(m.init(), 'server');
     assert.equal(await m.autoStart(), true);
     assert.equal(m.lanStatus().running, true);
@@ -367,14 +369,14 @@ describe('LAN mode: server and client in one process', () => {
     assert.equal(h.body.ok, true);
     await m.shutdown();
     fs.writeFileSync(path.join(dir, 'network.json'), JSON.stringify({ mode: 'server', server: { port: p2, autoStart: false } }));
-    const m2 = createNetMode({ userData: dir, appVersion: VER.appVersion, schemaVersion: VER.schemaVersion, router: router.createRouter(), listenHost: HOST });
+    const m2 = createNetMode({ userData: dir, appVersion: VER.appVersion, schemaVersion: VER.schemaVersion, router: router.createRouter(), listenHost: HOST, ...NO_UDP });
     m2.init();
     assert.equal(await m2.autoStart(), false);
     assert.equal(m2.lanStatus().running, false);
     // Port already taken -> a clear error, mode not changed to server.
     const blocker = net.createServer().listen(p2, HOST);
     await new Promise((r) => blocker.once('listening', r));
-    const m3 = createNetMode({ userData: tempDir(), appVersion: VER.appVersion, schemaVersion: VER.schemaVersion, router: router.createRouter(), listenHost: HOST });
+    const m3 = createNetMode({ userData: tempDir(), appVersion: VER.appVersion, schemaVersion: VER.schemaVersion, router: router.createRouter(), listenHost: HOST, ...NO_UDP });
     m3.init();
     await assert.rejects(m3.startServer({ port: p2 }), (e) => e.code === 'PORT_IN_USE' && /Start LAN server/.test(e.message));
     assert.equal(m3.mode(), 'offline');
@@ -476,7 +478,7 @@ describe('LAN mode: server and client in one process', () => {
     const pc = await pairedClient();
     const info = await pc.ok('connection.get');
     assert.equal(info.changeRequires, 'serverAdmin');
-    assert.deepEqual(info.client, { host: HOST, port, serverName: 'Office PC', fingerprint: status.fingerprint });
+    assert.deepEqual(info.client, { host: HOST, port, serverName: 'Office PC', fingerprint: status.fingerprint, paired: 'code' });
     const none = await pc.call('connection.useOffline', {});
     assert.equal(none.error.code, 'FORBIDDEN');
     assert.equal(none.error.details.changeRequires, 'serverAdmin');

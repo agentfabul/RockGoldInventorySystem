@@ -50,7 +50,12 @@ renderer --IPC--> main --> router (client mode) --HTTPS--> lanServer --> router.
 
 - `backend/net/mode.js`: reads network.json at launch, points the router at the server in client mode, starts the
   LAN server at launch when `mode: "server"` and `autoStart` is on, and backs `connection.*` / `lan.*`
-  (`backend/api/net-actions.js`). `electron/main.js` wires it and asks before closing while clients were active in the last 5 minutes.
+  (`backend/api/net-actions.js`). `electron/main.js` wires it and asks before quitting while clients were active in the last 5 minutes.
+- `electron/server-pc.js` (ADR 0005): while the LAN server runs, a tray icon, close = hide to the tray, "Keep this PC awake"
+  (powerSaveBlocker) and "Start with Windows" (login item with `--hidden`); options in `server-pc.json`, actions
+  `lan.serverOptions` / `lan.setServerOptions` in `backend/api/server-pc-actions.js`. It follows `net.onChange`, and reads
+  `net.pairRequests()` every 3 s to notify about pairing requests while the window is hidden or minimized (no match code). A real
+  quit (tray → Quit) goes through `before-quit` in `main.js`: tray released, server stopped, close backup, database closed.
 - `backend/net/lanServer.js`: HTTPS. `GET /rg/hello` (public facts, no secrets) and `POST /rg/call` (`{action, payload, token}`).
   Before the TLS handshake: private source addresses only (`ipFilter.js`), blocked IPs dropped, at most 8 connections per IP;
   10 s for the handshake and the headers. Pairing proof on every call (10 wrong from one IP = 15-minute block, audited), version
@@ -61,6 +66,19 @@ renderer --IPC--> main --> router (client mode) --HTTPS--> lanServer --> router.
   (`probe`, `allowUnpinned`) connects unpinned, and it sends nothing secret. Timeouts: 15 s, 120 s for `reports.*`, `import.*` and the item deletes.
 - `backend/net/identity.js`: certificate (`userData/lan/cert.pem`, `key.pem`) and pairing code (`userData/lan/pairing.json`),
   never in backups. The `X-RG-Pairing` header carries an HMAC of the code bound to the certificate fingerprint, not the code itself.
+- Easy pairing ([ADR 0005](adr/0005-easy-lan-pairing.md)):
+  - `backend/net/discovery.js`: while the LAN server runs it answers discovery on **UDP 4501** (private sources only, 20 answers
+    per IP / 300 in total per 10 s, padded 400-byte queries, answer never longer than the query, no secrets). `lan.discover`
+    queries 255.255.255.255 and each interface's directed broadcast and dedups by fingerprint.
+  - `backend/net/pairing.js`: approve-on-server pairing over HTTPS (`POST /rg/pair/start|reveal|status|cancel`, wire format in
+    `protocol.js`). Commit-then-reveal; both screens show a 6-digit code from SHA-256(fingerprint ‖ clientNonce ‖ serverNonce).
+    Limits: 1 pending per IP, 5 in total, 10 starts per IP per 15 min (`PAIR_BUSY`); 3-minute expiry.
+  - `backend/net/devices.js`: approved PCs in `userData/lan/devices.json` (SHA-256 of each 32-byte device key only). A client
+    authenticates with `X-RG-Device` (falls back to `X-RG-Pairing`, the 1.3.0 code). Sessions made through a device are tied to
+    it; removing it ends them, and its next request gets `DEVICE_REMOVED`. The client keeps `deviceId` / `deviceKey` in network.json.
+  - Re-discovery (`mode.js`): a client whose server is unreachable looks for the same fingerprint (at most every 30 s), confirms it
+    over TLS with the pinned certificate, saves the new address and reports it once as `connection.get` `client.movedFrom`.
+  - `net.onChange(listener)` (`mode.js`): fires after start / stop / mode changes and when the connected client count changes.
 - Router flags (`backend/api/router.js`): `local: true` runs only on the PC with the window (dialogs, PDF, print, `connection.*`, `lan.*`);
   `serverOnly: true` needs the server's disk (`backup.*`; `clientMessage` is the text a client sees). Remote requests for either get
   `NOT_AVAILABLE_REMOTELY`; a client asking for a `serverOnly` action gets `NOT_AVAILABLE_ON_CLIENT`.
@@ -76,13 +94,17 @@ renderer --IPC--> main --> router (client mode) --HTTPS--> lanServer --> router.
   same user and site, on this PC or, in client mode, on the server. Local actions use it to fetch data (`reports.html`, `reports.excel`,
   `import.preview`). On a client, a local action's token is checked with the server's `auth.me` and `ctx.db` is `null`.
 - Error codes: `SERVER_UNREACHABLE`, `SERVER_INCOMPATIBLE` (app major.minor or schema differ), `SERVER_CERT_CHANGED`, `PAIRING_FAILED`,
-  `NOT_AVAILABLE_ON_CLIENT`, `NOT_AVAILABLE_REMOTELY`, `PORT_IN_USE` (lan.start).
+  `NOT_AVAILABLE_ON_CLIENT`, `NOT_AVAILABLE_REMOTELY`, `PORT_IN_USE` (lan.start); ADR 0005: `PAIR_BUSY`, `PAIR_DENIED`, `PAIR_EXPIRED`,
+  `PAIR_MISMATCH`, `DEVICE_REMOVED`, `NOT_SERVER` (a server-PC action on another PC), `NOT_CLIENT` (a client-PC action on the server PC).
 
 | Symptom | Start in |
 |---|---|
 | "Cannot reach the server at …" | The server PC is off, the app is closed, the port is blocked (Windows Firewall), or the address changed. `lanClient.js` |
 | "…not using the security certificate this PC was paired with" | `userData/lan/cert.pem` on the server was recreated; pair again (Connection). `identity.js` |
 | "The pairing code is wrong or has been changed" / "Too many wrong pairing codes" | New pairing code on the server, or a 15-minute IP block. `lanServer.js` |
+| "Find server" lists nothing | The server is stopped, UDP 4501 is blocked (firewall rule, Private profile) or used by another program (`lan.status` `discovery.error`), or the PCs are on different subnets. Type the address instead. `discovery.js` |
+| "…removed from the server's list of approved PCs" (`DEVICE_REMOVED`) | An administrator removed the PC (Settings → Network → approved PCs, audit `LAN_DEVICE_REMOVED`); pair again. `devices.js` |
+| "…too many requests waiting" / "already has a request waiting" (`PAIR_BUSY`) | Pairing limits in `pairing.js`; answer or let pending requests expire (3 minutes). |
 | A button works on the server PC but says "not available" on a client | The action's `local` / `serverOnly` flag in `desktop-actions.js`, `net-actions.js`, or the action is missing from `REMOTE_ACTIONS` in `router.js` |
 
 ## Canteen and Warehouse (sites)
@@ -117,6 +139,7 @@ Both inventories live in the same database (see [ADR 0002](adr/0002-canteen-and-
 | Numbers wrong (balance, monthly totals, report figures) | Backend | `ledger.js`, `batch.js`, `monthly.js`, `report.js`. Settings → Diagnostics runs the ledger vs. batch check. |
 | Save dialog, PDF, print, backup/restore, Excel import file picker, item delete | Desktop API | `backend/api/desktop-actions.js` |
 | App won't start, window, auto-backup, "Database error" | Shell / DB | `electron/main.js`, `backend/db/connection.js`, `backend/db/migrations/` |
+| Server PC: tray icon, window hides instead of quitting, Start with Windows, PC goes to sleep, no notification for a pairing request | Shell | `electron/server-pc.js`, `electron/main.js` (`onWindowClose`, `quitFromTray`, `before-quit`), `backend/api/server-pc-actions.js` |
 | Client PC cannot connect, server not listening, "not available on a client/remotely" | LAN | [LAN mode](#lan-mode-one-server-pc-many-client-pcs) above, `backend/net/` |
 
 **Step 2. Screen → files**
@@ -124,8 +147,9 @@ Both inventories live in the same database (see [ADR 0002](adr/0002-canteen-and-
 | Screen | Frontend | API actions it calls | Backend service(s) |
 |---|---|---|---|
 | Setup wizard, login, lock, top bar, alerts bell | `js/app.js` | `setup.*`, `auth.*`, `inventory.notifications`, `app.info` (local) | `auth.js`, `inventory.js` |
-| Connection dialog (login and setup screens), top-bar mode badge | `js/app.js` | `connection.get`, `connection.test`, `connection.useServer`, `connection.useOffline` (all public, local) | `api/net-actions.js` → `net/mode.js`, `net/lanClient.js` |
-| Settings → Network (LAN server) | `pages/settings.js` | `lan.status`, `lan.pairingCode` (Show / Copy), `lan.start`, `lan.stop`, `lan.newPairingCode` (all admin, local) | `api/net-actions.js` → `net/mode.js`, `net/lanServer.js`, `net/identity.js` |
+| Connection dialog (login and setup screens), top-bar mode badge, "no longer approved" banner | `js/app.js` | `connection.get`, `connection.test`, `connection.useServer`, `connection.useOffline` (all public, local) | `api/net-actions.js` → `net/mode.js`, `net/lanClient.js` |
+| Find server + waiting for approval (setup "Another PC", Connection dialog), approval popup on the server PC | `js/pairing.js` | client: `lan.discover`, `lan.pairStart`, `lan.pairStatus`, `lan.pairCancel`; server: `lan.pairRequests`, `lan.pairApprove`, `lan.pairDeny` (all public, local; ADR 0005) | `api/net-actions.js` → `net/discovery.js`, `net/pairing.js`, `net/devices.js` |
+| Settings → Network (LAN server) | `pages/settings.js` | `lan.status`, `lan.pairingCode` (Show / Copy), `lan.start`, `lan.stop`, `lan.newPairingCode`, `lan.devices`, `lan.removeDevice`, `lan.serverOptions`, `lan.setServerOptions` (all admin, local) | `api/net-actions.js` → `net/mode.js`, `net/lanServer.js`, `net/identity.js`, `net/devices.js`; `api/server-pc-actions.js` |
 | Dashboard | `pages/dashboard.js` | `dashboard.get` | `dashboard.js` |
 | Inventory list, item details/edit | `pages/inventory.js`, `pages/shared.js` | `inventory.list`, `inventory.details`, `inventory.update` | `inventory.js` |
 | Initial Stock / Additional Stock / New Item | `pages/stockin.js` | `initialStock.submit`, `additionalStock.submit`, `newItem.submit`, `inventory.checkName`, `inventory.picker` | `initialStock.js` / `additionalStock.js` / `newItem.js` → `purchase.js` (shared stock-in engine) → `batch.js`, `ledger.js` |

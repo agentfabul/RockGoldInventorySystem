@@ -8,6 +8,9 @@
  * - Runs the real app (electron/main.js) in its own user-data folder, never %APPDATA%.
  * - The LAN server binds to 127.0.0.1 through mode.js's `listenHost` test option, so no Windows Firewall prompt
  *   appears (binding "::" makes Windows ask). Nothing in the product changes for this.
+ * - Discovery (ADR 0005) binds a random UDP port on 127.0.0.1 (never 4501) and queries go to 127.0.0.1 only
+ *   (never a broadcast). The parent points a client at the server's bound port: main `h.setDiscoveryPort(n)`.
+ * - app.setLoginItemSettings and tray balloons are recorders: no Windows startup entry, no real notification.
  * - The save dialog is stubbed: files go to <exportsDir>. The "clients are connected" close warning is answered
  *   "Close anyway" and reported to the parent.
  * - Commands from the parent (process.on('message')): { id, op, ... }
@@ -30,12 +33,43 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 fs.mkdirSync(exportsDir, { recursive: true });
 
-// Bind the LAN server to loopback only (test-only option of createNetMode; main.js destructures it at require time).
-const modeModule = require('../../backend/net/mode');
-const realCreateNetMode = modeModule.createNetMode;
-modeModule.createNetMode = (o) => realCreateNetMode(Object.assign({}, o, { listenHost: '127.0.0.1' }));
-
 const send = (m) => { try { if (process.send) process.send(m); } catch (e) { /* parent gone */ } };
+
+// Bind the LAN server to loopback only (test-only option of createNetMode; main.js destructures it at require time).
+// Discovery (ADR 0005): the responder binds a random UDP port on 127.0.0.1 (never 4501), and every query this
+// instance sends goes to 127.0.0.1 only (never a broadcast onto the office network). The parent tells the client
+// which UDP port the server actually bound (op main: h.setDiscoveryPort(n)); until then a discover finds nothing.
+const modeModule = require('../../backend/net/mode');
+const discoveryModule = require('../../backend/net/discovery');
+const realCreateNetMode = modeModule.createNetMode;
+let netMode = null;
+modeModule.createNetMode = (o) => {
+  netMode = realCreateNetMode(Object.assign({}, o, { listenHost: '127.0.0.1', discoveryHost: '127.0.0.1', discoveryPort: 0, discoveryTargets: ['127.0.0.1'] }));
+  return netMode;
+};
+let discoveryTargetPort = null;
+const realDiscover = discoveryModule.discover;
+discoveryModule.discover = (o = {}) => {
+  if (!discoveryTargetPort) return Promise.resolve([]);
+  return realDiscover(Object.assign({}, o, { port: discoveryTargetPort, targets: ['127.0.0.1'] }));
+};
+/** The UDP port this instance's discovery responder is bound to (server), or null. */
+const boundDiscoveryPort = () => {
+  const r = netMode && typeof netMode._responder === 'function' ? netMode._responder() : null;
+  return r && r.isRunning() ? r.port() : null;
+};
+const realCreateResponder = discoveryModule.createDiscoveryResponder;
+discoveryModule.createDiscoveryResponder = (o) => {
+  if (o.port !== 0 || (o.host && o.host !== '127.0.0.1')) throw new Error(`test harness: discovery must bind 127.0.0.1:0, got ${o.host}:${o.port}`);
+  return realCreateResponder(o);
+};
+
+// Never touch this PC's Windows startup entries; never pop real Windows notifications.
+const loginItemWrites = [];
+app.setLoginItemSettings = (s) => { loginItemWrites.push(s); send({ type: 'loginItem', settings: s }); };
+const balloons = [];
+const { Tray } = require('electron');
+Tray.prototype.displayBalloon = function displayBalloon(o) { balloons.push(o && o.content); send({ type: 'balloon', content: o && o.content }); };
 const saved = [];
 dialog.showSaveDialog = async (w, opts) => {
   const o = opts || w || {};
@@ -148,7 +182,11 @@ async function realClick(selector) {
   return r;
 }
 
-const h = { app, BrowserWindow, dialog, clipboard, fs, path, userData: path.resolve(userData), exportsDir, saved, sleep, require };
+const h = {
+  app, BrowserWindow, dialog, clipboard, fs, path, userData: path.resolve(userData), exportsDir, saved, sleep, require,
+  boundDiscoveryPort, setDiscoveryPort: (n) => { discoveryTargetPort = Number(n) || null; return discoveryTargetPort; },
+  loginItemWrites, balloons, serverPc: () => require('../../electron/server-pc').activeInstance()
+};
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 
 process.on('message', async (m) => {
@@ -168,8 +206,16 @@ process.on('message', async (m) => {
       fs.writeFileSync(m.file, img.toPNG());
       return reply(true, m.file);
     }
-    // Close the window like a user does (window 'close' runs the clients warning; app.quit() would skip it).
-    if (m.op === 'quit') { reply(true, 'closing'); if (win && !win.isDestroyed()) win.close(); else app.quit(); return undefined; }
+    // Quit like a user does: with the LAN server running, closing the window only hides it to the tray (ADR 0005),
+    // so use the tray's Quit; otherwise close the window. Both run the clients warning (app.quit() would skip it).
+    if (m.op === 'quit') {
+      reply(true, 'closing');
+      const sp = require('../../electron/server-pc').activeInstance();
+      if (sp && sp.trayActive()) sp.quit();
+      else if (win && !win.isDestroyed()) win.close();
+      else app.quit();
+      return undefined;
+    }
     return reply(false, `unknown op ${m.op}`);
   } catch (e) {
     return reply(false, e);

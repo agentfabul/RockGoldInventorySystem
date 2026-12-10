@@ -56,10 +56,11 @@
 
   /* ---------------- modals ---------------- */
   function modal({ title, body, footer, size = '', onShow, static: isStatic = false, headerClass = '' }) {
-    const node = el(`<div class="modal fade" tabindex="-1" aria-hidden="true">
+    const titleId = `mt-${rid().slice(0, 12)}`; // the dialog is named by its title for screen readers
+    const node = el(`<div class="modal fade" tabindex="-1" aria-hidden="true" aria-labelledby="${titleId}">
       <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable ${size ? `modal-${size}` : ''}">
         <div class="modal-content">
-          <div class="modal-header ${headerClass}"><h5 class="modal-title">${title}</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+          <div class="modal-header ${headerClass}"><h5 class="modal-title" id="${titleId}">${title}</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
           <div class="modal-body"></div>
           ${footer === false ? '' : `<div class="modal-footer">${footer || '<button class="btn btn-light" data-bs-dismiss="modal">Close</button>'}</div>`}
         </div></div></div>`);

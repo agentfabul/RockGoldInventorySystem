@@ -21,6 +21,16 @@ let blocked = 0;
 const origWarn = console.warn;
 console.warn = (...a) => { if (String(a[0]).includes('[security] blocked request')) { blocked++; problems.push(`network request blocked: ${a[1]}`); } origWarn(...a); };
 
+// ADR 0005: the Connection dialog's LAN choice lists servers with a real lan.discover. A test must never broadcast
+// onto the office network (UDP 4501): every query goes to 127.0.0.1 on the discard port, where nothing answers.
+const discoveryModule = require('../../backend/net/discovery');
+const realDiscover = discoveryModule.discover;
+let discoverCalls = 0;
+discoveryModule.discover = (o = {}) => { discoverCalls++; return realDiscover(Object.assign({}, o, { port: 9, targets: ['127.0.0.1'] })); };
+discoveryModule.createDiscoveryResponder = () => { throw new Error('test: no discovery responder in the UI smoke test'); };
+// Never write a Windows startup entry from a test.
+app.setLoginItemSettings = () => problems.push('app.setLoginItemSettings was called');
+
 require('../../electron/main.js');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -81,17 +91,72 @@ async function run() {
 
   await js(HELPERS);
   console.log('UI smoke test');
-  await step('setup wizard shown', `await __t.waitFor('#setup-form [name=canteenName]');`);
+  await step('setup wizard shown: main PC or another PC?', `
+    await __t.waitFor('#setup-main');
+    if (!document.querySelector('#auth-body').textContent.includes('Is this the main PC or another PC?')) throw new Error('first question missing');
+    if (!document.querySelector('#setup-other')) throw new Error('Another PC choice missing');`);
   await shot('01-setup');
-  await step('setup: connection line and LAN client path', `
+  // ADR 0005 actions are stubbed in the renderer so the flow is checked without a second PC.
+  await step('setup: Another PC lists servers; incompatible ones are disabled with the reason', `
+    const orig = API.call;
+    window.__origCall = orig;
+    window.__pair = { status: 'waiting', servers: [
+      { name: 'Office PC', host: '192.168.1.10', port: 4500, fingerprint: 'AB'.repeat(32), appVersion: App.connection.appVersion || '1.4.0', schemaVersion: 9, compatible: true },
+      { name: 'Old PC', host: '192.168.1.11', port: 4500, fingerprint: 'CD'.repeat(32), appVersion: '1.2.0', schemaVersion: 5, compatible: false }], calls: [] };
+    API.call = async (a, p) => {
+      if (!a.startsWith('lan.')) return orig(a, p);
+      window.__pair.calls.push(a);
+      if (a === 'lan.discover') return window.__pair.servers;
+      if (a === 'lan.pairStart') return { requestId: 'r1', code: '482193', pcName: 'FRONT-DESK', serverName: 'Office PC', expiresAt: new Date(Date.now() + 180000).toISOString() };
+      if (a === 'lan.pairStatus') return { status: window.__pair.status };
+      if (a === 'lan.pairCancel') return { ok: true };
+      return orig(a, p);
+    };
+    document.querySelector('#setup-other').click();
+    await __t.waitFor('.server-item');
+    const items = document.querySelectorAll('.server-item');
+    if (items.length !== 2) throw new Error('expected 2 servers, got ' + items.length);
+    if (!items[0].textContent.includes('"Office PC"') || !items[0].textContent.includes('192.168.1.10:4500')) throw new Error('server row: ' + items[0].textContent);
+    if (items[1].getAttribute('aria-disabled') !== 'true' || !items[1].textContent.includes('1.2.0') || !items[1].textContent.includes('same version')) throw new Error('incompatible server not disabled with a reason');
+    items[1].click(); await __t.sleep(200);
+    if (window.__pair.calls.includes('lan.pairStart')) throw new Error('an incompatible server could be picked');
+    if (!document.querySelector('#fs-manual') || !document.querySelector('#fs-search')) throw new Error('Search again / Enter address manually missing');`);
+  await shot('01a-setup-find-servers');
+  await step('setup: picking a server shows the match code, countdown and Cancel; denied offers Try again', `
+    document.querySelectorAll('.server-item')[0].click();
+    const code = await __t.waitFor('.pair-code');
+    if (code.textContent.trim() !== '482 193') throw new Error('match code: ' + code.textContent);
+    const box = document.querySelector('.pair-wait').textContent.replace(/\\s+/g, ' ');
+    if (!box.includes('Ask the administrator at "Office PC" to approve.') || !box.includes('Check that the server shows the same code.')) throw new Error('instructions: ' + box);
+    if (!/expires in [23]:\\d\\d/.test(box)) throw new Error('no countdown: ' + box);
+    if (!document.querySelector('#fs-wait-status[aria-live=polite]') || !document.querySelector('#fs-cancel')) throw new Error('status region or Cancel missing');
+    await __t.sleep(1800);
+    if (!window.__pair.calls.includes('lan.pairStatus')) throw new Error('status not polled');`);
+  await shot('01b-setup-waiting-for-approval');
+  await step('setup: a denied request says so and offers Try again', `
+    window.__pair.status = 'denied';
+    const retry = await __t.waitFor('#fs-retry', 5000);
+    if (!document.querySelector('.finder').textContent.includes('denied the request')) throw new Error('denied message: ' + document.querySelector('.finder').textContent);
+    if (document.activeElement !== retry) throw new Error('focus not on Try again');
+    window.__pair.status = 'waiting';
+    retry.click(); await __t.waitFor('#fs-cancel');
+    document.querySelector('#fs-cancel').click(); await __t.waitFor('.server-item');
+    if (!window.__pair.calls.includes('lan.pairCancel')) throw new Error('Cancel did not withdraw the request');`);
+  await step('setup: nothing found shows the checklist', `
+    window.__pair.servers = [];
+    document.querySelector('#fs-search').click();
+    const empty = await __t.waitFor('.find-empty');
+    for (const t of ['LAN server is started', 'same office network', 'Private']) if (!empty.textContent.includes(t)) throw new Error('empty state lacks ' + t);`);
+  await shot('01c-setup-no-server');
+  await step('setup: connection line and Enter address manually opens the address form', `
+    API.call = window.__origCall;
     const conn = await __t.waitFor('#auth-conn');
     if (!conn.textContent.includes('This PC (offline)')) throw new Error('connection line: ' + conn.textContent);
     if (!document.querySelector('#auth-conn-change')) throw new Error('no Change link');
-    const client = document.querySelector('#setup-client');
-    if (!client || !client.textContent.includes('LAN client')) throw new Error('LAN client choice missing on the wizard');
-    client.click();
+    document.querySelector('#fs-manual').click();
     await __t.waitFor('.modal.show #cn-form'); await __t.sleep(300);
     if (!document.querySelector('#cn-lan').checked) throw new Error('LAN choice not preselected from the wizard');
+    if (document.querySelector('#cn-fields').hidden) throw new Error('manual address form not shown');
     const req = (await API.call('connection.get')).changeRequires;
     if (req !== undefined && req !== 'none') throw new Error('a PC that is not set up yet should not need an admin, got ' + req);
     if (!document.querySelector('#cn-admin').hidden) throw new Error('admin sign-in shown before setup');
@@ -105,7 +170,12 @@ async function run() {
     if (document.querySelector('#cn-host').classList.contains('is-invalid')) throw new Error('valid IP flagged');
     if (!save.disabled) throw new Error('save enabled after failed validation');`);
   await shot('01b-setup-connection-dialog');
-  await step('close connection dialog', `await __t.closeModals(); await __t.waitFor('#setup-form [name=canteenName]');`);
+  await step('close connection dialog and choose Main PC', `
+    if (window.__origCall) API.call = window.__origCall;
+    await __t.closeModals();
+    (await __t.waitFor('#setup-find-back')).click();
+    (await __t.waitFor('#setup-main')).click();
+    await __t.waitFor('#setup-form [name=canteenName]');`);
   await step('complete setup', `
     __t.set('#setup-form [name=canteenName]', 'Smoke Test Canteen'); document.querySelector('#setup-form [type=submit]').click();
     await __t.waitFor('#setup-form [name=fullName]');
@@ -243,6 +313,26 @@ async function run() {
     for (let i = 0; i < 50 && !document.getElementById('conn-banner').hidden; i++) await __t.sleep(100);
     if (!document.getElementById('conn-banner').hidden) throw new Error('banner still shown after a successful call');
     await __t.idle();`);
+  await step('client mode (simulated): a removed PC gets a Find server banner instead of Retry', `
+    App.onNetwork({ type: 'removed', error: new API.ApiError({ code: 'DEVICE_REMOVED', message: 'Removed' }) });
+    const banner = document.getElementById('conn-banner');
+    if (banner.hidden || !banner.textContent.includes('This PC is no longer approved by the server.')) throw new Error('removed banner: ' + banner.textContent);
+    if (document.getElementById('conn-find').hidden || !document.getElementById('conn-retry').hidden) throw new Error('Find server / Retry buttons');
+    App.onNetwork({ type: 'down' });
+    if (!banner.textContent.includes('no longer approved')) throw new Error('a later network error replaced the removed message');`);
+  await shot(`${String(n++).padStart(2, '0')}-client-device-removed`);
+  await step('client mode (simulated): re-discovered server address shows one toast', `
+    App.onNetwork({ type: 'up' });
+    if (!document.getElementById('conn-banner').hidden || !document.getElementById('conn-find').hidden) throw new Error('banner not cleared');
+    const orig = API.call;
+    const conn = Object.assign({}, App.connection, { client: Object.assign({}, App.connection.client, { host: '192.168.1.20', movedFrom: '192.168.1.10' }) });
+    const saved = App.connection;
+    API.call = async (a, p) => (a === 'connection.get' ? JSON.parse(JSON.stringify(conn)) : orig(a, p));
+    try {
+      await App.loadConnection(); await App.loadConnection();
+      const toasts = [...document.querySelectorAll('#toast-root .toast')].filter((t) => t.textContent.includes('Server found at its new address 192.168.1.20.'));
+      if (toasts.length !== 1) throw new Error('expected one "new address" toast, got ' + toasts.length);
+    } finally { API.call = orig; App.connection = saved; App.renderConnection(); }`);
   await step('client mode (simulated): certificate change points to the Connection dialog', `
     App.onNetwork({ type: 'cert', error: new API.ApiError({ code: 'SERVER_CERT_CHANGED', message: 'Certificate changed' }) });
     const open = await __t.waitFor('.modal.show [data-open-conn]'); await __t.sleep(300);
@@ -251,6 +341,8 @@ async function run() {
     await __t.waitFor('.modal.show #cn-form'); await __t.sleep(300);
     if (!document.querySelector('#cn-lan').checked || document.querySelector('#cn-host').value !== '192.168.1.10') throw new Error('dialog not prefilled with the server');
     if (document.querySelector('#cn-code').value) throw new Error('pairing code should never be prefilled');
+    if (document.querySelector('#cn-find').hidden) throw new Error('re-pairing should start with the list of servers found');
+    (await __t.waitFor('#cn-find #fs-manual')).click(); await __t.sleep(100);
     const adminBox = document.querySelector('#cn-admin');
     if (!adminBox || adminBox.hidden || !adminBox.textContent.includes('Administrator sign-in required') || !adminBox.textContent.includes('Admin account on the server')) throw new Error('server admin sign-in section missing');
     if (document.querySelector('#cn-admin-user').autocomplete !== 'off' || document.querySelector('#cn-admin-pw').autocomplete !== 'current-password' || document.querySelector('#cn-admin-pw').type !== 'password') throw new Error('admin field autocomplete/type');`);
@@ -282,6 +374,97 @@ async function run() {
     App.connection = window.__savedConn; delete window.__savedConn; App.renderConnection();
     await App.go('settings', { tab: 'about' }); await __t.idle();
     if (!document.querySelector('[data-tab=network]')) throw new Error('Network tab missing after restoring offline');`);
+  /* ---------------- server PC (simulated, ADR 0005 actions stubbed): approval popup, approved PCs, server options ---------------- */
+  await step('server PC (simulated): a pairing request pops up with the match code', `
+    const orig = API.call;
+    const S = window.__srv = { orig, calls: [], pending: [{ requestId: 'q1', pcName: 'FRONT-DESK', ip: '192.168.1.23', code: '482193', requestedAt: Date.now(), expiresAt: Date.now() + 170000 }] };
+    API.call = async (a, p) => {
+      if (a === 'lan.pairRequests') return S.pending.slice();
+      if (a === 'lan.pairApprove' || a === 'lan.pairDeny') {
+        S.calls.push([a, p]);
+        if (p.admin && p.admin.password !== 'Admin-pass-123') throw new API.ApiError({ code: 'AUTH_FAILED', message: 'Invalid username or password. 4 attempt(s) left before the account is locked.' });
+        S.pending = S.pending.filter((r) => r.requestId !== p.requestId);
+        return a === 'lan.pairDeny' ? { ok: true } : { deviceId: 'd1', pcName: 'FRONT-DESK' };
+      }
+      return orig(a, p);
+    };
+    S.conn = App.connection;
+    App.connection = Object.assign({}, App.connection, { mode: 'server', server: { running: true, port: 4500 } });
+    Pairing.approvals.sync();
+    await __t.waitFor('.modal.show [data-approve]', 10000); await __t.sleep(300);
+    const text = document.querySelector('.modal.show').textContent.replace(/\\s+/g, ' ');
+    if (!text.includes('"FRONT-DESK" (192.168.1.23) wants to connect') || !text.includes('482 193') || !text.includes('Check the other PC shows the same code.')) throw new Error('popup: ' + text);
+    if (document.querySelector('.modal.show #pr-admin-user')) throw new Error('admin password asked although an admin is signed in');`);
+  await shot(`${String(n++).padStart(2, '0')}-server-pair-request`);
+  await step('server PC (simulated): Deny closes the popup; a staff user must enter an admin password to approve', `
+    const S = window.__srv;
+    document.querySelector('.modal.show [data-deny]').click();
+    for (let i = 0; i < 40 && document.querySelector('.modal.show [data-deny]'); i++) await __t.sleep(100);
+    if (S.calls.length !== 1 || S.calls[0][0] !== 'lan.pairDeny' || S.calls[0][1].admin) throw new Error('deny call: ' + JSON.stringify(S.calls));
+    S.realUser = App.user;
+    App.user = Object.assign({}, App.user, { role: 'STAFF' });
+    S.pending = [{ requestId: 'q2', pcName: 'STORE-PC', ip: '192.168.1.24', code: '135790', requestedAt: Date.now(), expiresAt: Date.now() + 170000 }];
+    const user = await __t.waitFor('.modal.show #pr-admin-user', 10000); await __t.sleep(300);
+    const pw = document.querySelector('.modal.show #pr-admin-pw');
+    document.querySelector('.modal.show [data-approve]').click(); await __t.sleep(150);
+    if (!user.classList.contains('is-invalid') || S.calls.length !== 1) throw new Error('empty admin username not flagged, or call sent');
+    __t.set(user, 'admin'); __t.set(pw, 'wrong-password');
+    document.querySelector('.modal.show [data-approve]').click();
+    const err = await __t.waitFor('.modal.show [data-err] .alert-danger');
+    if (!err.textContent.includes('attempt(s) left') || pw.value !== '' || user.value !== 'admin') throw new Error('wrong password not shown inline or password kept');`);
+  await shot(`${String(n++).padStart(2, '0')}-server-pair-admin-required`);
+  await step('server PC (simulated): approve with the admin password', `
+    const S = window.__srv;
+    __t.set('.modal.show #pr-admin-pw', 'Admin-pass-123');
+    document.querySelector('.modal.show [data-approve]').click();
+    for (let i = 0; i < 40 && document.querySelector('.modal.show [data-approve]'); i++) await __t.sleep(100);
+    const last = S.calls[S.calls.length - 1];
+    if (last[0] !== 'lan.pairApprove' || !last[1].admin || last[1].admin.username !== 'admin') throw new Error('approve call: ' + JSON.stringify(last[0]));
+    if (![...document.querySelectorAll('#toast-root .toast')].some((t) => t.textContent.includes('"STORE-PC" (192.168.1.24) was approved'))) throw new Error('no approval toast');`);
+  await step('server PC (simulated): stop polling outside server mode', `
+    const S = window.__srv;
+    App.user = S.realUser;
+    App.connection = S.conn;
+    Pairing.approvals.sync();
+    API.call = S.orig;
+    if (Pairing.approvals.timer) throw new Error('still polling in offline mode');`);
+  await step('settings network (simulated server): Approved PCs and server options', `
+    const orig = API.call;
+    const S = window.__srv = { orig, calls: [] };
+    const devices = [
+      { deviceId: 'd1', pcName: 'FRONT-DESK', lastIp: '192.168.1.23', approvedAt: '2026-12-10 09:15:00', approvedBy: 'Ada Admin', lastSeen: new Date().toISOString(), online: true },
+      { deviceId: 'd2', pcName: 'STORE-PC', lastIp: '192.168.1.24', approvedAt: '2026-12-09 16:40:00', approvedBy: 'Ada Admin', lastSeen: '2026-12-09 17:02:00', online: false }];
+    let opts = { startWithWindows: false, stayAwake: true, canStartWithWindows: false, reason: 'Only the installed app can start with Windows.' };
+    API.call = async (a, p) => {
+      if (a === 'lan.status') return { mode: 'server', running: true, port: 4500, autoStart: true, addresses: ['192.168.1.5'], serverName: 'Office PC', fingerprint: 'AB'.repeat(32), clients: [] };
+      if (a === 'lan.devices') return devices.slice();
+      if (a === 'lan.serverOptions') return Object.assign({}, opts);
+      if (a === 'lan.setServerOptions') { S.calls.push([a, p]); opts = Object.assign({}, opts, p); return Object.assign({}, opts); }
+      if (a === 'lan.removeDevice') { S.calls.push([a, p]); devices.splice(devices.findIndex((d) => d.deviceId === p.deviceId), 1); return { ok: true }; }
+      return orig(a, p);
+    };
+    await App.go('settings', { tab: 'network' }); await __t.idle();
+    const dev = await __t.waitFor('#net-devices table');
+    const t = dev.textContent;
+    if (!t.includes('"FRONT-DESK"') || !t.includes('192.168.1.23') || !t.includes('ONLINE') || !t.includes('OFFLINE') || !t.includes('Ada Admin')) throw new Error('devices table: ' + t);
+    const sww = await __t.waitFor('#net-sww');
+    if (!sww.disabled || !document.querySelector('#net-sww-help').textContent.includes('Only the installed app')) throw new Error('Start with Windows not disabled with the reason');
+    if (!document.querySelector('#net-opts').textContent.includes('Closing the window keeps the server running in the tray')) throw new Error('tray note missing');
+    if (!document.querySelector('#net-awake').checked) throw new Error('stay awake should be on');`);
+  await shot(`${String(n++).padStart(2, '0')}-settings-network-server-pc`);
+  await step('settings network (simulated server): toggle stay awake and remove a PC with confirmation', `
+    const S = window.__srv;
+    try {
+      document.querySelector('#net-awake').click();
+      for (let i = 0; i < 30 && !S.calls.length; i++) await __t.sleep(100);
+      if (!S.calls.length || S.calls[0][1].stayAwake !== false) throw new Error('setServerOptions: ' + JSON.stringify(S.calls));
+      document.querySelector('[data-remove-device=d2]').click();
+      await __t.waitFor('.modal.show [data-ok]'); await __t.sleep(300);
+      if (!document.querySelector('.modal.show').textContent.includes('"STORE-PC"')) throw new Error('confirm does not name the PC');
+      await __t.clickOk(); await __t.sleep(300);
+      if (!S.calls.some((c) => c[0] === 'lan.removeDevice' && c[1].deviceId === 'd2')) throw new Error('removeDevice not called');
+      if (document.querySelector('#net-devices').textContent.includes('STORE-PC')) throw new Error('removed PC still listed');
+    } finally { API.call = S.orig; await App.go('settings', { tab: 'about' }); await __t.idle(); }`);
   await step('diagnostics pass', `await App.go('settings', { tab: 'diagnostics' }); await __t.waitFor('#dg-out .alert'); if (!document.querySelector('#dg-out .alert-success')) throw new Error('integrity check failed');`);
   await shot(`${String(n++).padStart(2, '0')}-diagnostics`);
   await step('notifications bell', `document.getElementById('notif-btn').click(); await __t.sleep(600); if (!document.querySelector('#notif-menu').textContent.includes('Fresh Milk')) throw new Error('expiring item missing from notifications');`);
@@ -346,6 +529,16 @@ async function run() {
     if (document.documentElement.scrollWidth > window.innerWidth + 2) throw new Error('horizontal overflow at 1024px');`);
   await shot(`${String(n++).padStart(2, '0')}-dashboard-1024`);
   await step('lock returns to login', `document.getElementById('menu-lock').click(); await __t.waitFor('#login-form');`);
+  await step('sign-in remembers the username only, focuses the password, and "Not you?" clears it', `
+    await __t.sleep(200);
+    const user = document.querySelector('#login-form [name=username]');
+    if (user.value !== 'admin') throw new Error('username not prefilled: ' + user.value);
+    if (document.activeElement !== document.querySelector('#login-form [name=password]')) throw new Error('password field not focused');
+    for (let i = 0; i < localStorage.length; i++) if (String(localStorage.getItem(localStorage.key(i))).includes('Admin-pass-123')) throw new Error('a password was stored');
+    const notYou = document.querySelector('#login-notyou');
+    if (!notYou || notYou.hidden) throw new Error('Not you? link missing');
+    notYou.click();
+    if (user.value !== '' || localStorage.getItem('rg.lastUsername') !== null || document.activeElement !== user || !notYou.hidden) throw new Error('Not you? did not clear the username');`);
   await step('wrong password rejected', `__t.set('#login-form [name=username]', 'admin'); __t.set('#login-form [name=password]', 'nope'); document.querySelector('#login-form [type=submit]').click(); await __t.waitFor('#login-err');`);
   await shot(`${String(n++).padStart(2, '0')}-login`);
   await step('login: Connection dialog validates and a failed test keeps Save disabled', `
@@ -363,6 +556,9 @@ async function run() {
     if (!save.disabled) throw new Error('save enabled for the current mode');
     if (!document.querySelector('#cn-fields').hidden) throw new Error('LAN fields shown for offline');
     document.querySelector('#cn-lan').click(); await __t.sleep(100);
+    if (document.querySelector('#cn-find').hidden || !document.querySelector('#cn-fields').hidden) throw new Error('LAN should start with the list of servers found');
+    if (!document.querySelector('#cn-save').hidden) throw new Error('Save shown while picking from the list');
+    (await __t.waitFor('#cn-find #fs-manual')).click(); await __t.sleep(100);
     if (document.querySelector('#cn-fields').hidden) throw new Error('LAN fields not shown');
     __t.set('#cn-host', 'server-pc'); __t.set('#cn-port', '9'); __t.set('#cn-code', 'short');
     document.querySelector('#cn-test').click(); await __t.sleep(150);
@@ -452,7 +648,7 @@ async function run() {
 
   // the attempted navigation above is expected to be blocked and must not count as a failure
   const realProblems = problems.filter((p) => !p.includes('example.com'));
-  console.log(`\nScreenshots: ${shotsDir}`);
+  console.log(`\nScreenshots: ${shotsDir}\nlan.discover calls (sent to 127.0.0.1 only): ${discoverCalls}`);
   if (realProblems.length) {
     console.log(`\n${realProblems.length} problem(s):`);
     realProblems.forEach((p) => console.log(`  - ${p}`));

@@ -21,6 +21,11 @@ if (clientPort) {
     mode: 'client', client: { host: '127.0.0.1', port: clientPort, fingerprint: 'AB:'.repeat(31) + 'AB', pairingCode: 'AAAA-BBBB-CCCC', serverName: 'Test server' }
   }));
 }
+// Re-discovery (ADR 0005) must not send UDP to the real network: ask only 127.0.0.1, on a port nothing uses.
+// main.js destructures createNetMode at require time, so patch the module export first.
+const modeModule = require('../../../backend/net/mode');
+const realCreateNetMode = modeModule.createNetMode;
+modeModule.createNetMode = (o) => realCreateNetMode(Object.assign({}, o, { discoveryPort: clientPort || 9, discoveryTargets: ['127.0.0.1'] }));
 require('../../../electron/main.js');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

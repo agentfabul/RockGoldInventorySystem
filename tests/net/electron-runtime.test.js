@@ -16,7 +16,7 @@ test('LAN tests pass under Electron\'s Node (BoringSSL)', { timeout: 240000 }, (
   if (typeof electronPath !== 'string' || !fs.existsSync(electronPath)) { t.skip('Electron binary not installed'); return; }
   const env = Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: '1' });
   delete env.NODE_TEST_CONTEXT; // run as a normal top-level test run, not as a child of this runner
-  const files = ['units.test.js', 'lan.test.js'].map((f) => path.join(__dirname, f));
+  const files = ['units.test.js', 'lan.test.js', 'pairing-units.test.js', 'pairing.test.js'].map((f) => path.join(__dirname, f));
   const res = spawnSync(electronPath, ['--test', '--test-concurrency=1', ...files], { env, encoding: 'utf8', timeout: 230000, cwd: path.join(__dirname, '..', '..') });
   const out = `${res.stdout}\n${res.stderr}`;
   const versions = spawnSync(electronPath, ['-p', 'JSON.stringify(process.versions)'], { env, encoding: 'utf8' });
