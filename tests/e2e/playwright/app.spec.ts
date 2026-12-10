@@ -1,14 +1,15 @@
 import { chromium, expect, test, type Browser } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const projectRoot = path.resolve(__dirname, '../../..');
-const electronEntry = path.join(__dirname, 'electron-entry.cjs');
+const devtoolsHook = path.join(__dirname, 'playwright-devtools-hook.cjs');
+const v140Executable = path.join(projectRoot, 'dist', '1.4.0', 'win-unpacked', 'RockGold Inventory.exe');
 
-test('setup, core stock flow, every app screen, settings, and login protection', async () => {
+test('RockGold Inventory v1.4.0: setup, stock flow, screens, and login protection', async () => {
   const isolatedUserData = await mkdtemp(path.join(tmpdir(), 'rockgold-playwright-'));
   let appProcess: ChildProcess | undefined;
   let browser: Browser | undefined;
@@ -16,19 +17,20 @@ test('setup, core stock flow, every app screen, settings, and login protection',
 
   try {
     const devtoolsPort = await getFreePort();
-    const runnerDir = path.join(isolatedUserData, 'electron-runner');
-    await mkdir(runnerDir, { recursive: true });
-    await writeFile(path.join(runnerDir, 'package.json'), JSON.stringify({
-      name: 'rockgold-playwright-runner',
-      version: '1.0.0',
-      main: path.relative(runnerDir, electronEntry),
-    }, null, 2));
-    const electronExecutable = path.join(projectRoot, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron');
-    const electronEnv: NodeJS.ProcessEnv = { ...process.env, RGI_E2E_USER_DATA: isolatedUserData, RGI_E2E_DEVTOOLS_PORT: String(devtoolsPort) };
+    const isolatedAppData = path.join(isolatedUserData, 'appdata');
+    await mkdir(isolatedAppData, { recursive: true });
+    const electronEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      RGI_E2E_DEVTOOLS_PORT: String(devtoolsPort),
+      APPDATA: isolatedAppData,
+      LOCALAPPDATA: path.join(isolatedAppData, 'Local'),
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require=${devtoolsHook}`].filter(Boolean).join(' '),
+    };
     // Electron's npm package sets this for Node-side consumers; the GUI process
     // must not inherit it or Electron will execute the app as plain Node.js.
     delete electronEnv.ELECTRON_RUN_AS_NODE;
-    appProcess = spawn(electronExecutable, [runnerDir], {
+    if (process.platform !== 'win32') throw new Error('The v1.4.0 Playwright target is the Windows packaged app.');
+    appProcess = spawn(v140Executable, [], {
       cwd: projectRoot,
       env: electronEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -42,6 +44,7 @@ test('setup, core stock flow, every app screen, settings, and login protection',
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
 
+    await expect(page.locator('#sidebar-foot')).toContainText('v1.4.0');
     await expect(page.locator('#setup-form [name=canteenName]')).toBeVisible();
     await page.locator('#setup-form [name=canteenName]').fill('Playwright Test Canteen');
     await page.locator('#setup-form button[type=submit]').click();

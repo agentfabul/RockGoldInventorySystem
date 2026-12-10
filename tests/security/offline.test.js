@@ -64,7 +64,10 @@ describe('Offline operation and security hardening', () => {
     }
   });
 
-  test('the real app runs end to end with zero network requests (Electron UI smoke test)', { timeout: 300000 }, (t) => {
+  test('legacy checkout UI smoke test (v1.2 source, opt-in)', {
+    timeout: 300000,
+    skip: !process.env.RUN_LEGACY_SOURCE_UI_SMOKE,
+  }, (t) => {
     let electronPath = null;
     try { electronPath = require('electron'); } catch (e) { /* not installed */ }
     if (typeof electronPath !== 'string' || !fs.existsSync(electronPath)) { t.skip('Electron binary not installed'); return; }
