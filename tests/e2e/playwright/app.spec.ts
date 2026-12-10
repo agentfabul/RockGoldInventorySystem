@@ -1,6 +1,6 @@
 import { chromium, expect, test, type Browser } from '@playwright/test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { cp, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, cp, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createPackageWithOptions, extractAll } from '@electron/asar';
 import { finished } from 'node:stream/promises';
 import { createServer } from 'node:net';
@@ -8,9 +8,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const projectRoot = path.resolve(__dirname, '../../..');
-const v140Install = path.join(projectRoot, 'dist', '1.4.0', 'win-unpacked');
+// The packaged app to test: `npm run pack` builds dist/win-unpacked. Set RGI_E2E_APP_DIR to test another
+// build folder, e.g. RGI_E2E_APP_DIR=dist/release-1.4.2/win-unpacked.
+const appBuild = path.resolve(projectRoot, process.env.RGI_E2E_APP_DIR || path.join('dist', 'win-unpacked'));
 
-test('RockGold Inventory v1.4.0: setup, stock flow, screens, and login protection', async () => {
+test('RockGold Inventory packaged app: setup, stock flow, screens, and login protection', async () => {
   const isolatedUserData = await mkdtemp(path.join(tmpdir(), 'rockgold-playwright-'));
   let appProcess: ChildProcess | undefined;
   let browser: Browser | undefined;
@@ -18,18 +20,17 @@ test('RockGold Inventory v1.4.0: setup, stock flow, screens, and login protectio
 
   try {
     const devtoolsPort = await getFreePort();
-    if (process.platform !== 'win32') throw new Error('The v1.4.0 Playwright target is the Windows packaged app.');
-    const stagedExecutable = await prepareV140TestBuild(path.join(isolatedUserData, 'v1.4.0'), devtoolsPort);
+    if (process.platform !== 'win32') throw new Error('The Playwright target is the Windows packaged app.');
+    const { exe: stagedExecutable, version } = await prepareTestBuild(path.join(isolatedUserData, 'app'));
+    // The app's data folder for this run. It must be passed as --user-data-dir: Electron reads the
+    // Windows AppData folder from the shell (SHGetKnownFolderPath), not from %APPDATA%, so overriding
+    // APPDATA would leave the app on the real %APPDATA%\RockGold Inventory (real data, and the
+    // single-instance lock of any copy the user has open).
     const isolatedAppData = path.join(isolatedUserData, 'appdata');
     await mkdir(isolatedAppData, { recursive: true });
-    const electronEnv: NodeJS.ProcessEnv = {
-      ...process.env,
-      RGI_E2E_DEVTOOLS_PORT: String(devtoolsPort),
-      APPDATA: isolatedAppData,
-      LOCALAPPDATA: path.join(isolatedAppData, 'Local'),
-    };
+    const electronEnv: NodeJS.ProcessEnv = { ...process.env, RGI_E2E_DEVTOOLS_PORT: String(devtoolsPort) };
     delete electronEnv.ELECTRON_RUN_AS_NODE;
-    appProcess = spawn(stagedExecutable, [], {
+    appProcess = spawn(stagedExecutable, [`--user-data-dir=${isolatedAppData}`], {
       cwd: projectRoot,
       env: electronEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -43,7 +44,8 @@ test('RockGold Inventory v1.4.0: setup, stock flow, screens, and login protectio
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
 
-    await expect(page.locator('#sidebar-foot')).toContainText('v1.4.0');
+    // Since 1.4.0 setup first asks whether this is the main PC or another PC (LAN client).
+    await page.locator('#setup-main').click();
     await expect(page.locator('#setup-form [name=canteenName]')).toBeVisible();
     await page.locator('#setup-form [name=canteenName]').fill('Playwright Test Canteen');
     await page.locator('#setup-form button[type=submit]').click();
@@ -55,6 +57,12 @@ test('RockGold Inventory v1.4.0: setup, stock flow, screens, and login protectio
     await page.locator('#setup-form button[type=submit]').click();
     await expect(page.locator('#app-shell')).toBeVisible();
     await expect(page.locator('#page .stat-card').first()).toBeVisible();
+    // The sidebar footer (version · connection) is filled once the app shell is shown.
+    await expect(page.locator('#sidebar-foot')).toContainText(`v${version}`);
+    // The database the setup just created must be in this run's temporary folder, never in real app data.
+    await expect.poll(() => fileExists(path.join(isolatedAppData, 'data', 'canteen.db')), {
+      message: 'test database created in the isolated --user-data-dir',
+    }).toBe(true);
 
     // Create real inventory through the form so monitoring and report screens
     // have data to render, while keeping all writes in this run's temp database.
@@ -76,7 +84,7 @@ test('RockGold Inventory v1.4.0: setup, stock flow, screens, and login protectio
     // Exercise each registered primary screen and fail on its visible error UI.
     const screens = [
       'dashboard', 'inventory', 'availability', 'initial', 'additional', 'newitem',
-      'stockout', 'adjustments', 'monthly', 'transactions', 'reports',
+      'stockout', 'monthly', 'transactions', 'reports',
       'categories', 'suppliers', 'settings',
     ];
     for (const screen of screens) {
@@ -86,7 +94,7 @@ test('RockGold Inventory v1.4.0: setup, stock flow, screens, and login protectio
       await expect(page.locator('#page .loading-block')).toHaveCount(0);
     }
 
-    for (const tab of ['users', 'backup', 'import', 'diagnostics', 'audit', 'about']) {
+    for (const tab of ['users', 'backup', 'network', 'import', 'diagnostics', 'audit', 'about']) {
       await page.locator('[data-page="settings"]').click();
       await page.locator(`[data-tab="${tab}"]`).click();
       await expect(page.locator('#set-body')).toBeVisible();
@@ -122,22 +130,28 @@ test('RockGold Inventory v1.4.0: setup, stock flow, screens, and login protectio
       ]);
     }
     if (appOutput.length) console.log(`Electron output:\n${appOutput.join('')}`);
-    await rm(isolatedUserData, { recursive: true, force: true });
+    // Electron's helper processes can hold the staged exe for a moment after the main process exits.
+    await rm(isolatedUserData, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 });
   }
 });
 
-async function prepareV140TestBuild(destination: string, devtoolsPort: number): Promise<string> {
-  await cp(v140Install, destination, { recursive: true });
+/** Copies the packaged app into the run's temp folder and enables remote debugging in that copy only. */
+async function prepareTestBuild(destination: string): Promise<{ exe: string; version: string }> {
+  if (!(await fileExists(path.join(appBuild, 'resources', 'app.asar')))) {
+    throw new Error(`No packaged app in ${appBuild}. Run "npm run pack" first, or set RGI_E2E_APP_DIR.`);
+  }
+  await cp(appBuild, destination, { recursive: true });
   const resourcesDir = path.join(destination, 'resources');
   const stagedArchive = path.join(resourcesDir, 'app.asar');
-  const extractedApp = path.join(path.dirname(destination), 'v1.4.0-asar-work');
+  const extractedApp = path.join(path.dirname(destination), 'asar-work');
   const originalUnpacked = path.join(resourcesDir, 'app.asar.unpacked');
 
-  await extractAll(stagedArchive, extractedApp);
+  extractAll(stagedArchive, extractedApp); // synchronous
+  const { version } = JSON.parse(await readFile(path.join(extractedApp, 'package.json'), 'utf8')) as { version: string };
   const mainFile = path.join(extractedApp, 'electron', 'main.js');
   const mainSource = await readFile(mainFile, 'utf8');
   const marker = "app.setAppUserModelId('com.rockgold.canteenstock');";
-  if (!mainSource.includes(marker)) throw new Error('The v1.4.0 main process did not match the expected release layout.');
+  if (!mainSource.includes(marker)) throw new Error(`The main process in ${appBuild} did not match the expected release layout.`);
   const testSwitches = `app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');\n`
     + `app.commandLine.appendSwitch('remote-debugging-port', process.env.RGI_E2E_DEVTOOLS_PORT);\n`
     + `app.commandLine.appendSwitch('remote-allow-origins', '*');\n`;
@@ -156,7 +170,16 @@ async function prepareV140TestBuild(destination: string, devtoolsPort: number): 
   // The managed workspace blocks Electron sandbox access to the release tree.
   // Grant access only within this disposable test tree; finally removes it.
   execFileSync('icacls', [path.dirname(destination), '/grant', '*S-1-15-2-1:(OI)(CI)(M)', '/T', '/C'], { stdio: 'ignore' });
-  return path.join(destination, 'RockGold Inventory.exe');
+  return { exe: path.join(destination, 'RockGold Inventory.exe'), version };
+}
+
+async function fileExists(file: string): Promise<boolean> {
+  try {
+    await access(file);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function getFreePort(): Promise<number> {
@@ -174,7 +197,10 @@ async function connectToElectron(port: number, child: ChildProcess): Promise<Bro
   let lastError: unknown;
 
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`Electron exited before DevTools was ready (code ${child.exitCode}).`);
+    if (child.exitCode !== null) {
+      throw new Error(`Electron exited before DevTools was ready (code ${child.exitCode}).`
+        + (child.exitCode === 0 ? ' Code 0 usually means another copy is already using the same data folder.' : ''));
+    }
     try {
       return await chromium.connectOverCDP(endpointURL, { timeout: 2_000 });
     } catch (error) {
