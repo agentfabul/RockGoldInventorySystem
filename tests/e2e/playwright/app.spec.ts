@@ -154,8 +154,8 @@ async function prepareV140TestBuild(destination: string, devtoolsPort: number): 
   await rm(extractedApp, { recursive: true, force: true });
 
   // The managed workspace blocks Electron sandbox access to the release tree.
-  // Grant read/execute only on this disposable copy; finally removes it.
-  execFileSync('icacls', [destination, '/grant', '*S-1-15-2-1:(OI)(CI)(RX)', '/T', '/C'], { stdio: 'ignore' });
+  // Grant access only within this disposable test tree; finally removes it.
+  execFileSync('icacls', [path.dirname(destination), '/grant', '*S-1-15-2-1:(OI)(CI)(M)', '/T', '/C'], { stdio: 'ignore' });
   return path.join(destination, 'RockGold Inventory.exe');
 }
 
